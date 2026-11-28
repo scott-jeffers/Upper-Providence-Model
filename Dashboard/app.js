@@ -159,8 +159,8 @@ function floodImageURL(sc, vals, mask) {   // mask: grid whose wet pixels hide t
   const c = document.createElement('canvas'); c.width = vals.w; c.height = vals.h;
   const x = c.getContext('2d'), img = x.createImageData(c.width, c.height), d = vals.d, o = img.data, thr = TH().depth;
   for (let i = 0; i < d.length; i += 4) {
-    const v = d[i]; if (v === 255) continue; const ft = v * sc.value_scale; if (ft < thr) continue;
-    if (mask && mask.d[i] !== 255 && mask.d[i] * sc.value_scale >= thr) continue;
+    const v = d[i]; if (v >= 250) continue; const ft = v * sc.value_scale; if (ft < thr) continue;
+    if (mask && mask.d[i] < 250 && mask.d[i] * sc.value_scale >= thr) continue;
     let col = null; for (const [b, cc] of FLOOD_BINS) if (ft >= b) col = cc;
     if (col) { o[i]=col[0]; o[i+1]=col[1]; o[i+2]=col[2]; o[i+3]=col[3]; }
   }
@@ -182,12 +182,15 @@ function drawScenario() {
   updateKPIs(); renderList(); renderLegend();
 }
 function decodeVals(sc) {
-  return new Promise(res => { const im = new Image(); im.onload = () => { const c=document.createElement('canvas'); c.width=im.width; c.height=im.height; const x=c.getContext('2d'); x.drawImage(im,0,0); res({w:im.width,h:im.height,d:x.getImageData(0,0,im.width,im.height).data}); }; im.onerror = ()=>res(null); im.src = sc.value_png; });
+  // read raw pixel values: no colour management (Safari/iOS otherwise shifts 255 'no water' to 254 = 25 ft)
+  const read = (src) => { const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; const x=c.getContext('2d', {colorSpace:'srgb', willReadFrequently:true}); x.imageSmoothingEnabled=false; x.drawImage(src,0,0); return {w:src.width,h:src.height,d:x.getImageData(0,0,src.width,src.height).data}; };
+  return fetch(sc.value_png).then(r=>r.blob()).then(b=>createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'})).then(read)
+    .catch(() => new Promise(res => { const im = new Image(); im.onload = () => res(read(im)); im.onerror = ()=>res(null); im.src = sc.value_png; }));
 }
 function maxVals(a, b) {             // per-pixel max depth of two grids on the same raster
   if (!a || !b || a.w !== b.w || a.h !== b.h) return a || b;
   const d = new Uint8ClampedArray(a.d.length);
-  for (let i = 0; i < d.length; i += 4) { const u = a.d[i], v = b.d[i]; d[i] = u === 255 ? v : v === 255 ? u : Math.max(u, v); }
+  for (let i = 0; i < d.length; i += 4) { const u = a.d[i], v = b.d[i]; d[i] = u >= 250 ? v : v >= 250 ? u : Math.max(u, v); }
   return {w:a.w, h:a.h, d};
 }
 function mergeScen(r, l) {
@@ -220,7 +223,7 @@ function valsAt(v, sc, latlng) {
   const b = sc.bounds, p = L.CRS.EPSG3857.project(latlng), sw = L.CRS.EPSG3857.project(L.latLng(b[0])), ne = L.CRS.EPSG3857.project(L.latLng(b[1]));
   const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (ne.y - p.y) / (ne.y - sw.y);
   if (fx<0||fx>=1||fy<0||fy>=1) return null;
-  const x = v.d[(Math.floor(fy*v.h)*v.w + Math.floor(fx*v.w))*4]; return x === 255 ? 0 : x * sc.value_scale;
+  const x = v.d[(Math.floor(fy*v.h)*v.w + Math.floor(fx*v.w))*4]; return x >= 250 ? 0 : x * sc.value_scale;
 }
 function depthAt(latlng) {
   if (!floodVals || !scen) return null;
@@ -228,7 +231,7 @@ function depthAt(latlng) {
   const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (ne.y - p.y) / (ne.y - sw.y);
   if (fx<0||fx>=1||fy<0||fy>=1) return null;
   const i = (Math.floor(fy*floodVals.h)*floodVals.w + Math.floor(fx*floodVals.w))*4, v = floodVals.d[i];
-  return v === 255 ? 0 : v * scen.value_scale;
+  return v >= 250 ? 0 : v * scen.value_scale;
 }
 map.on('click', (e) => {
   if (!scen || !map.hasLayer(floodLayer)) return;
@@ -329,7 +332,7 @@ function renderLegend() {
   if (state.past) parts.push(`<div class="lg"><div class="lg-t">Rain that has fallen</div><div class="lg-n">NOAA MRMS radar + gauge estimate. Greens are light totals, blues moderate, reds and purples heavy. Exact totals for the watershed are in the side panel.</div></div>`);
   if (state.fema) parts.push(`<div class="lg"><div class="lg-t">FEMA flood zones</div><div class="lg-n"><span style="color:#08306b">■</span> Regulatory floodway · <span style="color:#4292c6">■</span> 1% (100-yr) floodplain · <span style="color:#9ecae1">■</span> 0.2% (500-yr). From FEMA's effective NFHL. Hover for the zone.</div></div>`);
   if (state.gauges) parts.push(`<div class="lg"><div class="lg-t">Stream gauges</div>
-    <div class="lg-r"><i style="background:#10b981;border-radius:50%"></i>Normal / no flood stage set</div><div class="lg-r"><i style="background:#d8b100;border-radius:50%"></i>Action stage</div><div class="lg-r"><i style="background:#f08a24;border-radius:50%"></i>Minor flooding</div><div class="lg-r"><i style="background:#e0393e;border-radius:50%"></i>Moderate / major</div></div>`);
+    <div class="lg-r"><i style="background:#10b981;border-radius:50%"></i>Normal / no flood stage set</div><div class="lg-r"><i style="background:#d8b100;border-radius:50%"></i>Action stage</div><div class="lg-r"><i style="background:#f08a24;border-radius:50%"></i>Minor flooding</div><div class="lg-r"><i style="background:#e0393e;border-radius:50%"></i>Moderate / major</div><div class="lg-r"><i style="background:#38bdf8;transform:rotate(45deg) scale(.8)"></i>Township gauge (stage)</div><div class="lg-r"><i style="background:#f08a24;transform:rotate(45deg) scale(.8)"></i>Township gauge above bankfull</div><div class="lg-r"><i style="background:#94a3b8;transform:rotate(45deg) scale(.8)"></i>Township gauge not reporting</div></div>`);
   const lg = $('legend');
   lg.innerHTML = parts.length ? `<div class="lg-head"><span>Legend</span><button class="ghost small" id="lgToggle">${legendMin?'+':'–'}</button></div><div class="lg-body${legendMin?' hidden':''}">${parts.join('')}</div>` : '';
   const t = $('lgToggle'); if (t) t.onclick = () => { legendMin = !legendMin; renderLegend(); };
@@ -431,6 +434,60 @@ async function loadRiverForecasts() {
   }));
   renderRiver();
 }
+// ------------------------------------------------------------------ township gauges (Konect GDS, stage only)
+// Konect blocks browser cross-origin calls, so a GitHub Action copies the readings into data/live every 15 min.
+const TWP = {model:null, live:null};
+const LADDER_NAME = {riv_q12k:'bankfull', riv_2yr:'2-year', riv_5yr:'5-year', riv_10yr:'10-year', riv_25yr:'25-year', riv_50yr:'50-year', riv_100yr:'100-year', riv_500yr:'500-year'};
+async function loadTownshipGauges() {
+  try {
+    if (!TWP.model) TWP.model = await getJSON('data/township_gauges_model.json');
+    TWP.live = await getJSON('data/live/township_gauges.json?t=' + Math.floor(Date.now()/3e5));
+  } catch (e) { TWP.live = null; }
+  drawTownshipGauges(); renderRiver();
+}
+function twpStatus(k) {
+  const g = TWP.live && TWP.live.gauges[k], m = TWP.model && TWP.model.gauges[k];
+  if (!g || !g.latest) return null;
+  const ageH = (Date.now() - new Date(g.latest.t)) / 36e5, stage = g.latest.stage, fresh = ageH <= 6;
+  let level = null, label = '';
+  if (m) {
+    const L_ = m.ladder; const i = L_.findIndex(r => r.stage > stage);
+    if (i === 0) label = 'below the modeled bankfull level';
+    else if (i < 0) { level = L_[L_.length-1]; label = `above the modeled ${LADDER_NAME[level.id]} river level`; }
+    else { level = L_[i-1]; const up = L_[i]; label = `between the modeled ${LADDER_NAME[level.id]} and ${LADDER_NAME[up.id]} river levels`; level = up; }
+  }
+  return {g, m, ageH, stage, fresh, level, label};
+}
+function sparkSVG(series) {
+  if (!series || series.length < 2) return '';
+  const xs = series.map(r=>r[0]), ys = series.map(r=>r[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), dy = (y1-y0) || 0.1;
+  const pts = series.map(([x,y]) => `${(5+290*(x-x0)/((x1-x0)||1)).toFixed(1)},${(55-45*(y-y0)/dy).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 300 60" style="width:100%;height:60px;background:#0f1720;border-radius:4px;margin:6px 0"><polyline fill="none" stroke="#60a5fa" stroke-width="2" points="${pts}"/><text x="5" y="12" fill="#9fb3c8" font-size="10">${y1.toFixed(2)} ft</text><text x="5" y="58" fill="#9fb3c8" font-size="10">${y0.toFixed(2)} ft · last ${Math.round((x1-x0)/864e5)} days</text></svg>`;
+}
+function twpPopup(k) {
+  const s = twpStatus(k), g = TWP.live && TWP.live.gauges[k]; if (!g) return 'No data';
+  if (!s) return `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">Township gauge · no readings available</div>`;
+  const when = new Date(s.g.latest.t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+  return `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">Upper Providence Township gauge (stage only)</div>
+    <div class="pp-big">${s.stage.toFixed(2)} ft</div><div class="pp-m">${when}${s.fresh ? '' : ` · <span class="warn">no new reading for ${s.ageH > 48 ? Math.round(s.ageH/24)+' days' : Math.round(s.ageH)+' hours'}</span>`}</div>
+    ${s.label ? `<div class="pp-m">That is ${s.label} at this bridge${s.m ? ' (provisional gauge datum)' : ''}.</div>` : ''}
+    ${sparkSVG(s.g.series)}<a href="${esc(TWP.live.source)}" target="_blank" rel="noopener">Township gauge page ↗</a>`;
+}
+const twpMarkers = {};
+function drawTownshipGauges() {
+  Object.values(twpMarkers).forEach(m => gaugeLayer.removeLayer(m));
+  if (!TWP.live) return;
+  Object.entries(TWP.live.gauges).forEach(([k, g]) => {
+    const s = twpStatus(k), col = !s ? '#94a3b8' : !s.fresh ? '#94a3b8' : s.level && s.level.id !== 'riv_q12k' ? '#f08a24' : '#38bdf8';
+    const m = L.marker([g.lat, g.lon], {pane:'ptPane', icon: L.divIcon({className:'', iconSize:[16,16], html:`<div style="width:14px;height:14px;background:${col};border:2px solid #0b2239;transform:rotate(45deg)"></div>`})});
+    m.bindPopup(() => twpPopup(k), {minWidth:260, maxWidth:360}); twpMarkers[k] = m; m.addTo(gaugeLayer);
+  });
+}
+function showTwpGauge(k) {
+  const g = TWP.live && TWP.live.gauges[k]; if (!g) return;
+  if (!state.gauges) toggle('gauges', true);
+  map.setView([g.lat, g.lon], Math.max(map.getZoom(), 14)); twpMarkers[k] && twpMarkers[k].openPopup();
+}
 function renderRiver() {
   const box = $('riverBox'); if (!box) return;
   box.innerHTML = Object.entries(RIVER_PTS).map(([lid,p])=>{ const o = live.river[lid] || {};
@@ -440,7 +497,12 @@ function renderRiver() {
     const flood = o.cats ? `flood stage ${o.cats.minor && o.cats.minor.stage} ft` : '';
     const sev = /major|moderate/i.test(cat) ? 'b-hi' : /minor/i.test(cat) ? 'b-md' : /action/i.test(cat) ? 'b-lo' : 'b-ok';
     return `<div class="item" data-lid="${lid}" title="Show on map"><div><div class="nm">${esc(p.name)} <span class="fine">(${lid})</span></div><div class="meta">${st} · ${pk} · ${flood}</div></div><span class="badge ${sev}">${esc(((cat||ocat||'—')+'').replace(/_/g,' ').replace(/^no flooding$/i,'Normal').replace(/^\w/,c=>c.toUpperCase()))}</span></div>`; }).join('');
+  if (TWP.live) box.innerHTML += Object.keys(TWP.live.gauges).map(k=>{ const s = twpStatus(k), g = TWP.live.gauges[k];
+    const meta = !s ? 'no readings' : `${s.stage.toFixed(2)} ft ${s.fresh ? 'now' : '<span class="warn">· gauge not reporting since '+new Date(s.g.latest.t).toLocaleDateString([], {month:'short', day:'numeric'})+'</span>'}${s.fresh && s.label ? ' · '+s.label : ''}`;
+    const badge = !s || !s.fresh ? ['b-ok','Offline'] : s.level && s.level.id !== 'riv_q12k' ? ['b-md','High'] : ['b-ok','Normal'];
+    return `<div class="item" data-twp="${k}" title="Show on map"><div><div class="nm">${esc(g.name)} <span class="fine">(township gauge)</span></div><div class="meta">${meta}</div></div><span class="badge ${badge[0]}">${badge[1]}</span></div>`; }).join('');
   box.querySelectorAll('[data-lid]').forEach(el=> el.onclick = ()=> showRiverGauge(el.dataset.lid));
+  box.querySelectorAll('[data-twp]').forEach(el=> el.onclick = ()=> showTwpGauge(el.dataset.twp));
 }
 window.__upPop = () => { const p = map._popup; if (p && p.isOpen()) { p.update(); p._adjustPan && p._adjustPan(); } };
 const catTxt = c => ((c||'')+'').replace(/_/g,' ').replace(/^no flooding$/i,'normal');
@@ -475,6 +537,10 @@ function matchScenario() {
       if (river) notes.push(`River layer: <b>${esc(river.name)}</b> (closest modeled level at or above the forecast).`);
     }
   }
+  // ground truth from the township gauges: if a fresh reading is above the level picked from the forecast, use it
+  if (TWP.live) Object.keys(TWP.live.gauges).forEach(k => { const s = twpStatus(k); if (!s || !s.fresh || !s.level || s.level.id === 'riv_q12k') return;
+    const obs = CAT.find(c => c.id === s.level.id && c.available); if (!obs) return;
+    if (!river || obs.qS > river.qS || obs.qP > river.qP) { river = obs; notes.push(`Township gauge ${esc(TWP.live.gauges[k].name)} reads ${s.stage.toFixed(1)} ft, ${s.label}; the river layer follows the observed level: <b>${esc(obs.name)}</b>.`); } });
   const r6 = live.qpf['6h_rp']||0, r24 = live.qpf['24h_rp']||0, rrp = Math.max(r6, r24);
   if (['6h','24h','72h'].every(k=> live.qpf[k] == null)) notes.push('NWS rain forecast unavailable.');
   else if (rrp >= 2) {
@@ -516,7 +582,7 @@ function updateKPIs() {
   $('kRoads').textContent = new Set(roads.map(f=>f.properties.name)).size;
   $('kX').textContent = scen.crossings.features.filter(f=>xingOK(f.properties)).length;
   $('kB').textContent = scen.buildings.features.filter(f=>bldgOK(f.properties)).length;
-  { let n = 0; if (floodVals) { const d = floodVals.d, thr = TH().depth / scen.value_scale; for (let i=0;i<d.length;i+=4) if (d[i] !== 255 && d[i] >= thr) n++; }
+  { let n = 0; if (floodVals) { const d = floodVals.d, thr = TH().depth / scen.value_scale; for (let i=0;i<d.length;i+=4) if (d[i] < 250 && d[i] >= thr) n++; }
     if (floodVals) {
       const bb = scen.bounds, sw = L.CRS.EPSG3857.project(L.latLng(bb[0])), ne = L.CRS.EPSG3857.project(L.latLng(bb[1]));
       const px = ((ne.x-sw.x)/floodVals.w) * ((ne.y-sw.y)/floodVals.h) * Math.pow(Math.cos(bb[0][0]*Math.PI/180),2) * 10.7639; // sq ft per pixel
@@ -588,7 +654,7 @@ async function loadGauges() {
     if (best && !best.nws) best.nws = n.nws;
     delete gauges[n.id];
   });
-  drawGauges(); if (curTab==='gauges') renderGaugeList();
+  drawGauges(); drawTownshipGauges(); if (curTab==='gauges') renderGaugeList();
 }
 // where is a gauge relative to the modeled watershed?
 const OUTLET = [40.0935, -75.4715];
@@ -670,7 +736,7 @@ document.addEventListener('mouseout', e=>{ if (e.target.closest('[data-tip]')) t
 async function refreshAll() {
   setUpdated('Updating live data…');
   radarNow.redraw && radarNow.redraw();
-  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadRiverForecasts()]);
+  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadRiverForecasts(), loadTownshipGauges()]);
   computeStatus();
   if ($('autoMatch').checked || !scen) await applyScenarioChoice();
   setUpdated('Updated ' + new Date().toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) + ' · refreshes every 5 min');

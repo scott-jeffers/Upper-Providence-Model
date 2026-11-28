@@ -35,7 +35,7 @@ for i,c in enumerate(cols):
     m=(d3>=bins[i])&(d3<bins[i+1]); rgba[m]=c
 def uri(img):
     bio=io.BytesIO(); img.save(bio,'PNG',optimize=True); return 'data:image/png;base64,'+base64.b64encode(bio.getvalue()).decode()
-val=np.where(np.isfinite(d3),np.clip(np.round(d3*10),0,254),255).astype('uint8')
+val=np.where(np.isfinite(d3),np.clip(np.round(d3*10),0,249),255).astype('uint8')
 vis=uri(Image.fromarray(rgba,'RGBA')); vimg=uri(Image.fromarray(val,'L'))
 def depth_at(x,y):
     c=int((x-x0)/R); r=int((y1-y)/R)
