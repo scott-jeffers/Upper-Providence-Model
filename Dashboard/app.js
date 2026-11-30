@@ -5,7 +5,7 @@
 
 // ------------------------------------------------------------------ config (each site sets window.SITE in its index.html; defaults = Brandywine)
 const SITE = Object.assign({
-  name: 'Brandywine Flood Watch', v: '20261130g',
+  name: 'Brandywine Flood Watch', v: '20261201c',
   fit: [[-75.99, 39.86], [-75.55, 40.15]], center: [-75.76, 40.0], zoom: 10.2,
   gaugeBbox: [-76.05, 39.84, -75.50, 40.20],
   gaugeOrder: ['DWNP1', 'CDFP1', 'MODP1', 'COTP1', 'HNBP1'],
@@ -765,7 +765,7 @@ async function showWatershed(fit) {
   $('gdetail').innerHTML = `<div class="gd"><div class="gd-h"><div><h3>${esc(SITE.wsLabel)}</h3><div class="meta">Each place takes the NWS levels of the gauge it drains past</div></div></div>
     <div class="quick" id="wsModes">${modes.map(([k, t]) => `<button class="chip${k === wsMode ? ' on' : ''}" data-ws="${k}">${t}</button>`).join('')}<select class="chip lvsel${/^\d$/.test(wsMode) ? ' on' : ''}" id="wsLevel" aria-label="Show every area at one NWS level"><option value="">Pick a level…</option>${['Action', 'Minor', 'Moderate', 'Major'].map((t, i) => `<option value="${i + 1}"${wsMode === String(i + 1) ? ' selected' : ''}>All at ${t}</option>`).join('')}</select></div>
     <p class="note" id="wsNote"></p>
-    <${SIMPLE ? 'details class="conf"><summary>How to read this map</summary' : 'div class="conf"'}>Colors show the NWS level, at the governing gauge, at which each place first gets wet. ${SITE.wsNote} Between our design-storm runs the water surface is interpolated, so the map treats a storm as even across each gauge's area. Real storms vary, and each gauge's NWS levels stand for a different size of flood, so compare colors within an area, not between areas.</${SIMPLE ? 'details' : 'div'}></div>`;
+    <${SIMPLE ? 'details class="conf"><summary>How to read this map</summary' : 'div class="conf"'}>Colors show the NWS level, at the governing gauge, at which each place first gets wet. ${SITE.wsNote} ${WS.creek ? 'Only flooding connected to a creek or river is shown; street and yard ponding from heavy rain is on the Storm flooding view. ' : ''}Between our design-storm runs the water surface is interpolated, so the map treats a storm as even across each gauge's area. Real storms vary, and each gauge's NWS levels stand for a different size of flood, so compare colors within an area, not between areas.</${SIMPLE ? 'details' : 'div'}></div>`;
   $('wsModes').querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { wsMode = b.dataset.ws; $('wsModes').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); $('wsLevel').value = ''; drawWs(); });
   $('wsLevel').onchange = () => { if (!$('wsLevel').value) return; wsMode = $('wsLevel').value; $('wsModes').querySelectorAll('[data-ws]').forEach(x => x.classList.remove('on')); $('wsLevel').classList.add('on'); drawWs(); };
   applyVis(); drawWs(); renderLegend();
