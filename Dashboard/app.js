@@ -455,7 +455,7 @@ async function chooseScenarios(r, l, manual) {
   scen = mergeScen(scR, scL); vals = maxVals(vR, vL);
   $('mapMsg').hidden = true;
   if (manual) $('scenNote').innerHTML = cs.length ? `Showing ${cs.map(c => `the <b>${esc(c.name)}</b>${c.depth_in ? ` (${c.depth_in}" of rain)` : ''}`).join(' with ')}.` + (cs.length > 1 ? ' The river flood is drawn over the local storm; overlaying two runs approximates a combined event.' : '') + (cs.some(c => c.kind === 'combo') && SITE.atlas ? ' Ida high-water marks are shown for comparison.' : '') : 'No flood map selected.';
-  if (SITE.atlas && cs.some(c => c.kind === 'combo')) toggle('hwm', true);
+  if (SITE.atlas) toggle('hwm', cs.some(c => c.kind === 'combo' || /ida/i.test(c.id)));   // Ida high-water marks only with the Ida storm
   drawScenario(); updateBanner();
 }
 const chooseScenario = (id, manual) => { const c = CAT.find(x => x.id === id); return c && slotOf(c) === 'R' ? chooseScenarios(id, null, manual) : chooseScenarios(null, id, manual); };
