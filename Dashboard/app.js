@@ -294,14 +294,14 @@ let tab = SINGLE ? 'single' : SIMPLE ? 'gauges' : 'now';
 if (SINGLE) { document.body.classList.add('single'); $('pane-flood').hidden = false; $('pane-gauges').hidden = true; }
 // simple layout: one panel. The map shows either the NWS flood levels (default) or a storm flood map;
 // road, crossing and building details sit in a closed section under the storm map.
-let mode = 'levels';
+let mode = 'storm', booted = false;
 function setMode(m) {
   mode = m; tab = m === 'levels' ? 'gauges' : 'flood';
   document.querySelectorAll('#modeSeg button').forEach(b => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('pane-gauges').hidden = m !== 'levels'; $('pane-flood').hidden = m !== 'storm';
   document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
   if (m === 'levels' && !curGauge) { if (SITE.watershed) showWatershed(true); else if (GM && GAUGE_ORDER[0]) pickGauge(GAUGE_ORDER[0], true); }
-  if (m === 'storm') map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 700, pitch: map.getPitch()});
+  if (m === 'storm' && booted) map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 700, pitch: map.getPitch()});
   applyVis(); renderLegend();
 }
 if (SIMPLE) {
@@ -309,13 +309,13 @@ if (SIMPLE) {
   const ng = $('nowGauges'); ng.hidden = true; if (ng.previousElementSibling && ng.previousElementSibling.matches('h2')) ng.previousElementSibling.hidden = true;
   // map mode switch
   const sw = document.createElement('div'); sw.className = 'modebox';
-  sw.innerHTML = `<h2 class="h">Flood map</h2><div class="seg mode" id="modeSeg" role="group" aria-label="What the map shows">
-    <button data-mode="levels" class="on" aria-pressed="true"><b>River flood levels</b><span>Where water reaches at each NWS level</span></button>
-    <button data-mode="storm" aria-pressed="false"><b>Storm flooding</b><span>Modeled depth for a rainstorm</span></button></div>`;
+  sw.innerHTML = `<div class="seg mode" id="modeSeg" role="group" aria-label="What the map shows">
+    <button data-mode="storm" class="on" aria-pressed="true" title="Modeled flood depth for a rainstorm">Storm flooding</button>
+    <button data-mode="levels" aria-pressed="false" title="Where water reaches at each NWS river flood level">River flood levels</button></div>`;
   $('pane-now').after(sw); sw.after($('pane-gauges')); $('pane-gauges').after($('pane-flood'));
   sw.querySelectorAll('button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
   // rain moves below the map controls
-  const rain = document.createElement('section'); rain.className = 'pane rainbox'; const q = $('qpfIssued'), r = q.previousElementSibling, h = r.previousElementSibling, c = q.nextElementSibling;
+  const rain = document.createElement('details'); rain.className = 'pane rainbox'; rain.innerHTML = '<summary><span class="rt">Rain</span><span id="rainSum" class="rs">Loading…</span></summary>'; const q = $('qpfIssued'), r = q.previousElementSibling, h = r.previousElementSibling, c = q.nextElementSibling;
   [h, r, q, c].forEach(x => x && rain.appendChild(x)); $('pane-flood').after(rain);
   // road, crossing and building details: closed by default, and the road layer only shows while open
   const det = document.createElement('details'); det.className = 'roadbox'; det.id = 'roadBox';
@@ -323,9 +323,9 @@ if (SIMPLE) {
   const pf = $('pane-flood'); [...pf.children].slice([...pf.children].indexOf($('viewSeg'))).forEach(x => det.appendChild(x)); pf.appendChild(det);
   det.addEventListener('toggle', () => toggle('roads', det.open));
   const rd = LAYERS.find(d => d.id === 'roads'); if (rd) rd.on = false;
-  $('pane-gauges').hidden = false; $('pane-flood').hidden = true;
+  $('pane-gauges').hidden = true; $('pane-flood').hidden = false;
   $('gpick').before($('gdetail'));
-  const ld = $('pane-gauges').querySelector('.lede'); if (ld) ld.textContent = 'Colors show the NWS flood level at which each place first gets wet. Pick a gauge to try any river level.';
+  const ld = $('pane-gauges').querySelector('.lede'); if (ld) ld.hidden = true;
 }
 // single layout: the NWS flood-level maps sit in one collapsible section at the bottom; opening it swaps the map to that view
 if (SINGLE && (SITE.gaugeMaps || SITE.watershed)) {
@@ -497,7 +497,7 @@ function matchScenario() {
   return {river, local, note: notes.join(' '), example: !liveStorm && !!local};
 }
 let autoOnce = false;
-async function applyAuto() { if (!$('autoMatch').checked) return; const m = matchScenario(); $('scenNote').innerHTML = m.note; scenWhy = m.example ? 'example' : liveStorm ? 'forecast' : 'none'; if (SIMPLE && !autoOnce) { autoOnce = true; if (liveStorm) setMode('storm'); } await chooseScenarios(m.river ? m.river.id : null, m.local ? m.local.id : null, false); applyVis(); }
+async function applyAuto() { if (!$('autoMatch').checked) return; const m = matchScenario(); $('scenNote').innerHTML = m.note; scenWhy = m.example ? 'example' : liveStorm ? 'forecast' : 'none'; if (SIMPLE) { autoOnce = true; const nm = [m.river, m.local].filter(Boolean).map(c => c.short || c.name).join(' + '); $('scenNote').title = $('scenNote').textContent; $('scenNote').innerHTML = liveStorm ? `Matched to the NWS forecast: <b>${esc(nm)}</b>.` : m.example ? `No big storm in the forecast, so this is an example: <b>${esc(nm)}</b>.` : 'No flooding in the forecast.'; } await chooseScenarios(m.river ? m.river.id : null, m.local ? m.local.id : null, false); applyVis(); }
 $('autoMatch').onchange = applyAuto;
 function setView(v) {
   view = v; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
@@ -1003,7 +1003,7 @@ async function checkAddress(q) {
 }
 (function addrUI() {
   const box = document.createElement('div'); box.className = 'addr';
-  box.innerHTML = `<h2 class="h">Check an address</h2><form id="addrForm" role="search"><input id="addrIn" type="search" placeholder="Street address or place" autocomplete="street-address" enterkeyhint="search" aria-label="Address to check"><button class="btn">Check</button></form><div id="addrOut" aria-live="polite"></div>`;
+  box.innerHTML = `<h2 class="h"${SIMPLE ? ' hidden' : ''}>Check an address</h2><form id="addrForm" role="search"><input id="addrIn" type="search" placeholder="${SIMPLE ? 'Check an address' : 'Street address or place'}" autocomplete="street-address" enterkeyhint="search" aria-label="Address to check"><button class="btn">Check</button></form><div id="addrOut" aria-live="polite"></div>`;
   $('statusCard').after(box);
   $('addrForm').onsubmit = e => { e.preventDefault(); const v = $('addrIn').value.trim(); if (v) checkAddress(v); };
   const b = document.createElement('div'); b.id = 'mapBanner'; b.className = 'mbanner'; b.hidden = true; $('map').appendChild(b);
@@ -1046,7 +1046,7 @@ function renderCams() {
 (function camUI() {
   if (!SITE.cams) return;
   const sec = document.createElement('section'); sec.className = 'pane camsbox';
-  sec.innerHTML = `<h2 class="h">River cameras <span class="hint">USGS, new image about every 15 min</span></h2><div class="camstrip" id="camStrip"></div>${SITE.cams.relay ? '<button class="linkbtn" id="roadCamBtn">Show road cameras on the map</button>' : ''}`;
+  sec.innerHTML = `<h2 class="h">River cameras${SIMPLE ? '' : ' <span class="hint">USGS, new image about every 15 min</span>'}</h2><div class="camstrip" id="camStrip"></div>${SITE.cams.relay ? '<button class="linkbtn" id="roadCamBtn">Show road cameras on the map</button>' : ''}`;
   if (SIMPLE) $('pane-flood').after(sec); else { const ng = $('nowGauges'); ng.after(sec); sec.classList.remove('pane'); }
   const rb = $('roadCamBtn'); if (rb) rb.onclick = () => { toggle('tcams', !state.tcams); loadRoadCams().then(() => { rb.textContent = state.tcams ? `Hide road cameras (${camData.road.length})` : 'Show road cameras on the map'; }); };
 })();
@@ -1077,7 +1077,8 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-tip]
 async function refreshAll() {
   $('btnRefresh').classList.add('spin'); $('updated').textContent = 'Updating…';
   RADAR.forEach((f, i) => { const s = map.getSource('radar' + i); if (s) s.setTiles([IEM + f + '/{z}/{x}/{y}.png?_=' + Date.now()]); });
-  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]); loadRiverCams(); if (state.tcams) loadRoadCams();
+  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]); loadRiverCams();
+  if ($('rainSum')) { const v = id => ($(id).querySelector('.v') || {}).textContent || '–'; $('rainSum').textContent = `${v('past1')} last day · ${v('qpf24')} next day`; } if (state.tcams) loadRoadCams();
   renderNowGauges(); renderGaugePick();
   computeStatus();
   if ($('autoMatch').checked || !scen) await applyAuto();
@@ -1091,7 +1092,7 @@ map.on('load', () => {
   map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 0});
   document.querySelectorAll('.maplibregl-ctrl-attrib').forEach(a => a.classList.remove('maplibregl-compact-show'));
   refreshAll();
-  if (SIMPLE) setMode('levels');
+  if (SIMPLE) { setMode('storm'); booted = true; }
   setInterval(refreshAll, 5 * 60 * 1000);
 });
 })();
