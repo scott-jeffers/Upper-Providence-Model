@@ -1,95 +1,115 @@
 {
- "note": "PROVISIONAL gauge datums: estimated as the lidar water surface at the bridge minus the recent low-flow stage. Replace with the surveyed gauge-zero elevation (NAVD88) when the township provides it.",
+ "note": "Gauge datums from the township Konect loggers (water-surface elevation NAVD88 minus stage). Impact elevations from the township Konect view for Arcola Road.",
  "gauges": {
   "perk_arcola": {
-   "datum_navd88": 79.57,
-   "datum_method": "lidar water surface 81.75 ft minus median stage 2.18 ft",
+   "datum_navd88": 80.13,
+   "datum_method": "surveyed: Konect logger water-surface elevation (NAVD88) minus stage",
    "ladder": [
     {
      "id": "riv_q12k",
      "wse": 86.85,
-     "stage": 7.28
+     "stage": 6.72
     },
     {
      "id": "riv_2yr",
      "wse": 92.62,
-     "stage": 13.05
+     "stage": 12.49
     },
     {
      "id": "riv_5yr",
      "wse": 95.8,
-     "stage": 16.23
+     "stage": 15.67
     },
     {
      "id": "riv_10yr",
      "wse": 97.73,
-     "stage": 18.16
+     "stage": 17.6
     },
     {
      "id": "riv_25yr",
      "wse": 100.03,
-     "stage": 20.46
+     "stage": 19.9
     },
     {
      "id": "riv_50yr",
      "wse": 101.73,
-     "stage": 22.16
+     "stage": 21.6
     },
     {
      "id": "riv_100yr",
      "wse": 103.43,
-     "stage": 23.86
+     "stage": 23.3
     },
     {
      "id": "riv_500yr",
      "wse": 107.49,
-     "stage": 27.92
+     "stage": 27.36
+    }
+   ],
+   "impacts": [
+    {
+     "elev": 103.0,
+     "label": "100-year flood at Arcola Road (township)",
+     "sites": {
+      "Perkiomen Woods pool": 112.0,
+      "Upper & Lower Indian Head Roads": 94.8,
+      "UPV wastewater plant": 93.0
+     }
+    },
+    {
+     "elev": 98.0,
+     "label": "10-year flood at Arcola Road (township)",
+     "sites": {
+      "Perkiomen Woods pool": 107.0,
+      "Upper & Lower Indian Head Roads": 92.0,
+      "UPV wastewater plant": 85.0
+     }
     }
    ]
   },
   "schuyl_rt29": {
-   "datum_navd88": 66.6,
-   "datum_method": "lidar water surface 73.16 ft minus median stage 6.56 ft",
+   "datum_navd88": 67.17,
+   "datum_method": "surveyed: Konect logger water-surface elevation (NAVD88) minus stage",
    "ladder": [
     {
      "id": "riv_q12k",
      "wse": 76.96,
-     "stage": 10.36
+     "stage": 9.79
     },
     {
      "id": "riv_2yr",
      "wse": 81.39,
-     "stage": 14.79
+     "stage": 14.22
     },
     {
      "id": "riv_5yr",
      "wse": 85.49,
-     "stage": 18.89
+     "stage": 18.32
     },
     {
      "id": "riv_10yr",
      "wse": 88.04,
-     "stage": 21.44
+     "stage": 20.87
     },
     {
      "id": "riv_25yr",
      "wse": 91.06,
-     "stage": 24.46
+     "stage": 23.89
     },
     {
      "id": "riv_50yr",
      "wse": 93.24,
-     "stage": 26.64
+     "stage": 26.07
     },
     {
      "id": "riv_100yr",
      "wse": 95.35,
-     "stage": 28.75
+     "stage": 28.18
     },
     {
      "id": "riv_500yr",
      "wse": 100.23,
-     "stage": 33.63
+     "stage": 33.06
     }
    ]
   }
