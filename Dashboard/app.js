@@ -11,6 +11,7 @@ const SITE = Object.assign({
   gaugeOrder: ['DWNP1', 'CDFP1', 'MODP1', 'COTP1', 'HNBP1'],
   gaugeMaps: 'data/gauges/gauges.json', watershed: 'data/gauges/watershed.json', wsLabel: 'Whole watershed',
   wsNote: 'Areas: Honey Brook and Coatesville for the upper West Branch, Modena for the lower West Branch, Downingtown for the East Branch and Valley Creek, Chadds Ford for Buck &amp; Doe Run and the main stem.',
+  femaWide: {img: 'data/fema_wide.png', coords: [[-75.99, 40.15], [-75.55, 40.15], [-75.55, 39.86], [-75.99, 39.86]]},
   atlas: '../County/', referenceStorm: '10yr-6-hr', referenceNote: '',
   river: null, township: null, gaugeLink: null,
   downloads: {release: 'https://github.com/scott-jeffers/exton-stormwater/releases/download/brandywine-models-v0.9/', notes: 'https://github.com/scott-jeffers/exton-stormwater/releases/tag/brandywine-models-v0.9',
@@ -74,7 +75,7 @@ const corners = b => [[b[0][1], b[1][0]], [b[1][1], b[1][0]], [b[1][1], b[0][0]]
 
 // ------------------------------------------------------------------ map
 const rast = (tiles, o) => Object.assign({type: 'raster', tiles: [tiles], tileSize: 256}, o || {});
-const exportTiles = (url, layers) => `${url}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&dpi=96&layers=show:${layers}&f=image`;
+const exportTiles = (url, layers, dpi = 96) => `${url}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&dpi=${dpi}&layers=show:${layers}&f=image`;
 const style = {
   version: 8,
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -112,7 +113,10 @@ function setBase(name) {
 const pts = (fc) => ({type: 'geojson', data: fc || EMPTY});
 function addLayers() {
   const S = (id, src) => map.addSource(id, src);
-  S('fema', rast(exportTiles(NFHL, 28), {tileSize: 512, attribution: 'FEMA NFHL'}));
+  // FEMA's flood-zone layer only draws at scales larger than 1:36,112, so wide zooms use a pre-rendered image of the zones
+  // (tools/fema_overlay.py) and live FEMA tiles take over from zoom 13.
+  S('fema', rast(exportTiles(NFHL, 28), {tileSize: 512, attribution: 'FEMA NFHL', minzoom: 13}));
+  S('femaLo', SITE.femaWide ? {type: 'image', url: SITE.femaWide.img, coordinates: SITE.femaWide.coords} : rast(exportTiles(NFHL, 28, 4), {tileSize: 512, attribution: 'FEMA NFHL', maxzoom: 13}));
   S('past1h', rast(IEM + 'q2-n1p-900913/{z}/{x}/{y}.png')); S('past24h', rast(IEM + 'q2-p24h-900913/{z}/{x}/{y}.png')); S('past72h', rast(IEM + 'q2-p72h-900913/{z}/{x}/{y}.png'));
   S('qpf', rast(exportTiles(QPF, 7), {tileSize: 512, attribution: 'NWS WPC'}));
   S('flood', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
@@ -125,11 +129,12 @@ function addLayers() {
   RADAR.forEach((f, i) => S('radar' + i, rast(IEM + f + '/{z}/{x}/{y}.png', {attribution: 'NEXRAD via Iowa Environmental Mesonet'})));
   const L = (o, before) => map.addLayer(o, before);
   const hidden = {visibility: 'none'};
-  L({id: 'fema', type: 'raster', source: 'fema', layout: hidden, paint: {'raster-opacity': .5}});
   ['past1h', 'past24h', 'past72h'].forEach(k => L({id: k, type: 'raster', source: k, layout: hidden, paint: {'raster-opacity': .7}}));
   L({id: 'qpf', type: 'raster', source: 'qpf', layout: hidden, paint: {'raster-opacity': .62}});
   L({id: 'flood', type: 'raster', source: 'flood', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
   L({id: 'floodR', type: 'raster', source: 'floodR', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
+  L({id: 'femaLo', type: 'raster', source: 'femaLo', maxzoom: 13, layout: hidden, paint: {'raster-opacity': .7, 'raster-fade-duration': 0}});
+  L({id: 'fema', type: 'raster', source: 'fema', minzoom: 13, layout: hidden, paint: {'raster-opacity': .6}});
   L({id: 'wshed2', type: 'raster', source: 'wshed2', maxzoom: 12.5, layout: hidden, paint: {'raster-opacity': .9, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'wshed', type: 'raster', source: 'wshed', minzoom: 12.5, layout: hidden, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'fcat', type: 'raster', source: 'fcat', layout: hidden, paint: {'raster-opacity': .82, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
@@ -219,7 +224,7 @@ const LAYERS = [
   {id: 'gauges', name: 'Stream gauges (live)', sw: '#2e9e6b', on: true, add: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], true), rm: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], false)},
   ...(SITE.cams ? [{id: 'rcams', name: 'River cameras (USGS)', sw: '#0e7490', on: true, add: () => vis(['rcams', 'rcams-l'], true), rm: () => vis(['rcams', 'rcams-l'], false)},
     {id: 'tcams', name: 'Road cameras', sw: '#475569', add: () => { loadRoadCams(); vis('tcams', true); }, rm: () => vis('tcams', false)}] : []),
-  {id: 'fema', name: 'FEMA flood zones', sw: 'rgba(0,120,255,.45)', add: () => vis('fema', true), rm: () => vis('fema', false)},
+  {id: 'fema', name: 'FEMA flood zones', sw: 'rgba(0,120,255,.45)', add: () => vis(['fema', 'femaLo'], true), rm: () => vis(['fema', 'femaLo'], false)},
   ...(HAS_PIPES ? [{id: 'pipes', more: 1, name: 'Storm sewers (modeled)', sw: '#c4b5fd', add: () => vis('pipes', true), rm: () => vis('pipes', false)}, {id: 'outfalls', more: 1, name: 'Storm sewer outfalls', sw: '#6d28d9', add: () => vis('outfalls', true), rm: () => vis('outfalls', false)}] : []),
   {id: 'allx', more: 1, name: 'All modeled road crossings', sw: '#e2e8f0', add: () => vis('allx', true), rm: () => vis('allx', false)},
   {id: 'streams', more: 1, name: 'Streams', sw: '#4aa3df', add: () => vis('streams', true), rm: () => vis('streams', false)},
@@ -751,7 +756,7 @@ function renderLegend() {
     if (legendOpen && state.hwm) p.push('<div class="lg"><div class="lg-r"><i class="dot" style="background:#ff7043"></i>Ida high-water mark with photo</div></div>');
     if (legendOpen && (state.radar || state.loop)) p.push(`<div class="lg"><div class="lg-t">Radar</div><div class="ramp">${['#04e9e7', '#02b902', '#fdf802', '#fd9500', '#fd0000', '#bc0000', '#f800fd'].map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>light</span><span>heavy</span></div></div>`);
     if (legendOpen && state.qpf) p.push(`<div class="lg"><div class="lg-t">Forecast rain</div><div class="ramp">${['#7fff00', '#008b00', '#104e8b', '#1e90ff', '#8968cd', '#8b008b', '#ff0000'].map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>0.01"</span><span>1"</span><span>3"+</span></div></div>`);
-    if (legendOpen && state.fema) p.push('<div class="lg"><div class="lg-t">FEMA flood zones</div><div class="lg-n">Dark blue floodway, blue 1% (100-yr), light 0.2% (500-yr).</div></div>');
+    if (legendOpen && state.fema) p.push('<div class="lg"><div class="lg-t">FEMA flood zones</div><div class="lg-n"><span class="sw" style="background:#00aad7"></span> 100-year (1%) <span class="sw" style="background:#f09128"></span> 500-year (0.2%) <span class="sw" style="background:#cd283c"></span> floodway</div></div>');
   }
   $('legend').innerHTML = p.join('');
   const t = $('lgT'); if (t) t.onclick = () => { legendOpen = !legendOpen; renderLegend(); };

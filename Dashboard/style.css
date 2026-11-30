@@ -394,3 +394,4 @@ details.conf[open]>summary{margin-bottom:6px}
 .simple #gdetail .gd{padding:10px 12px}
 .roadbox>summary .hint{display:none}
 @media (min-width:821px){html,body{overflow:hidden}}
+.lg-n .sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin:0 2px 0 4px}
