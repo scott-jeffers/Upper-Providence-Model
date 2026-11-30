@@ -278,7 +278,9 @@ $('btnDl').onclick = () => { openSheet($('btnDl'), $('dlPanel')); openSheet($('b
 if (DL) $('dlClose').onclick = () => openSheet($('btnDl'), $('dlPanel'), false);
 
 // ------------------------------------------------------------------ tabs
-let tab = 'now';
+const SINGLE = SITE.layout === 'single';   // one scrolling panel (conditions, then the flood map) with no tabs
+let tab = SINGLE ? 'single' : 'now';
+if (SINGLE) { document.body.classList.add('single'); $('pane-flood').hidden = false; $('pane-gauges').hidden = true; }
 function setTab(t) {
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
@@ -361,6 +363,18 @@ function stormCard(c) {
 }
 function renderStorms() {
   const avail = CAT.filter(c => c.available);
+  if (SINGLE) {
+    const opt = (c, sel) => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>${esc(c.short || c.name)}${c.sub ? ' · ' + esc(c.sub) : ''}</option>`;
+    const sel = (slot, lab, cur) => `<label class="pick"><span>${esc(lab)}</span><select data-slot="${slot}"><option value="">None</option>${avail.filter(c => slotOf(c) === slot).map(c => opt(c, cur)).join('')}</select></label>`;
+    $('storms').innerHTML = RIVER ? sel('R', (SITE.river.label || 'River flood') + ' (drawn on top)', selR) + sel('L', SITE.river.localLabel || 'Local storm', selL) : sel('L', 'Storm', selL);
+    $('storms').querySelectorAll('select').forEach(x => x.onchange = () => {
+      $('autoMatch').checked = false; let r = selR, l = selL;
+      if (x.dataset.slot === 'R') { r = x.value || null; if (r && (CAT.find(c => c.id === r) || {}).kind === 'combo') l = null; }
+      else { l = x.value || null; if (l && r && (CAT.find(c => c.id === r) || {}).kind === 'combo') r = null; }
+      chooseScenarios(r, l, true);
+    });
+    return;
+  }
   if (!RIVER) $('storms').innerHTML = avail.map(stormCard).join('');
   else $('storms').innerHTML = `<div class="sgroup"><div class="sg-h">${esc(SITE.river.label || 'River flood')}</div><div class="sgrid">${avail.filter(c => slotOf(c) === 'R').map(stormCard).join('')}</div></div>
     <div class="sgroup"><div class="sg-h">${esc(SITE.river.localLabel || 'Rain on the area')}</div><div class="sgrid">${avail.filter(c => slotOf(c) === 'L').map(stormCard).join('')}</div></div>`;
@@ -540,7 +554,7 @@ function renderGaugePick() {
 function renderNowGauges() {
   const tw = twpKeys().map(twpRow).join('');
   $('nowGauges').innerHTML = (GM ? GAUGE_ORDER.filter(l => GM[l]).map(l => gaugeRow(l)).join('') : '') + tw || '<div class="muted">No river gauges with NWS flood stages here.</div>';
-  $('nowGauges').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setTab('gauges'); pickGauge(b.dataset.g, true); });
+  $('nowGauges').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { if (SINGLE) { const m = GM[b.dataset.g], g = gauges['USGS-' + m.usgs], ll = g ? [g.lon, g.lat] : [m.lon, m.lat]; map.easeTo({center: ll, zoom: Math.max(map.getZoom(), 13), offset: [0, Math.min(220, map.getContainer().clientHeight * 0.3)]}); gaugePopup('USGS-' + m.usgs, ll); return; } setTab('gauges'); pickGauge(b.dataset.g, true); });
   wireTwp($('nowGauges'));
 }
 
@@ -763,7 +777,7 @@ async function gaugePopup(id, lngLat) {
   const m = GM && Object.values(GM).find(x => 'USGS-' + x.usgs === id);
   const pop = new maplibregl.Popup({maxWidth: '340px'}).setLngLat(lngLat).setHTML(`<div class="pp-t">${esc(g.name)}</div>${g.stage != null ? `<div class="pp-big">${g.stage.toFixed(2)} ft</div>` : ''}${g.flow != null ? `<div>${Math.round(g.flow).toLocaleString()} cfs</div>` : ''}
     ${g.time ? `<div class="pp-m">${new Date(g.time).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}</div>` : ''}<div id="spark" class="pp-m">Loading the last 2 days…</div>
-    ${m ? `<div class="pp-m">NWS flood stage ${m.cats.minor.stage} ft. <a href="#" id="ppG">See flood-stage map</a></div><a href="https://water.noaa.gov/gauges/${m.lid.toLowerCase()}" target="_blank" rel="noopener"><img class="hydro" src="https://water.noaa.gov/resources/hydrographs/${m.lid.toLowerCase()}_hg.png?t=${Math.floor(Date.now() / 9e5)}" alt="NWS observed and forecast hydrograph" onerror="this.remove()"></a>` : ''}
+    ${m ? `<div class="pp-m">NWS flood stage ${m.cats.minor.stage} ft.${SINGLE ? '' : ' <a href="#" id="ppG">See flood-stage map</a>'}</div><a href="https://water.noaa.gov/gauges/${m.lid.toLowerCase()}" target="_blank" rel="noopener"><img class="hydro" src="https://water.noaa.gov/resources/hydrographs/${m.lid.toLowerCase()}_hg.png?t=${Math.floor(Date.now() / 9e5)}" alt="NWS observed and forecast hydrograph" onerror="this.remove()"></a>` : ''}
     <div class="pp-m"><a href="https://waterdata.usgs.gov/monitoring-location/${id.replace('USGS-', '')}/" target="_blank" rel="noopener">USGS gauge page</a></div>`).addTo(map);
   const pg = document.getElementById('ppG'); if (pg) pg.onclick = e => { e.preventDefault(); pop.remove(); setTab('gauges'); pickGauge(m.lid, true); };
   try {
