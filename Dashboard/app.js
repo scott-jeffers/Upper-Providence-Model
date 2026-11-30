@@ -5,7 +5,7 @@
 
 // ------------------------------------------------------------------ config (each site sets window.SITE in its index.html; defaults = Brandywine)
 const SITE = Object.assign({
-  name: 'Brandywine Flood Watch', v: '20261130c',
+  name: 'Brandywine Flood Watch', v: '20261130d',
   fit: [[-75.99, 39.86], [-75.55, 40.15]], center: [-75.76, 40.0], zoom: 10.2,
   gaugeBbox: [-76.05, 39.84, -75.50, 40.20],
   gaugeOrder: ['DWNP1', 'CDFP1', 'MODP1', 'COTP1', 'HNBP1'],
@@ -716,14 +716,14 @@ function computeStatus() {
   const rivers = GM ? GAUGE_ORDER.filter(l => GM[l]).map(l => { const s = liveStage(l); return s != null ? catOf(s, GM[l].cats) : 'normal'; }) : [];
   const riverWorst = ['major', 'moderate', 'minor', 'action'].find(c => rivers.includes(c));
   let lvl = 'low', title = 'No flooding expected', why = [];
-  if (q6 >= .5 || q24 >= 1 || riverWorst === 'action') { lvl = 'watch'; title = riverWorst === 'action' ? 'Rivers are running high' : 'Heavy rain in the forecast'; }
+  if (q6 >= .5 || q24 >= 1 || riverWorst === 'action') { lvl = 'watch'; title = riverWorst === 'action' ? 'Rivers are running high' : 'Rain in the forecast'; }
   if (watch || rp >= 2 || riverWorst === 'minor') { lvl = 'elev'; title = 'Flooding possible'; }
   if (warn || rp >= 10 || riverWorst === 'moderate' || riverWorst === 'major') { lvl = 'high'; title = riverWorst && riverWorst !== 'action' && riverWorst !== 'minor' ? 'River flooding under way' : 'Flooding likely'; }
   if (ff.length) why.push(ff.map(f => f.properties.event).join(', ') + ' in effect.');
   if (riverWorst) why.push(`At least one river gauge is at ${riverWorst} stage.`);
   if (rp >= 1) why.push(`Forecast rain is about a ${niceRP(rp)}-year storm.`);
   else if (['6h', '24h', '72h'].every(k => live.qpf[k] == null)) why.push('The NWS rain forecast is unavailable right now.');
-  else if (!riverWorst) why.push(q24 > 0 ? `Up to ${q24.toFixed(2)}" of rain forecast in the next 24 hours, less than a 1-year storm. Rivers are below flood stages.` : 'No significant rain in the NWS forecast, and rivers are below flood stages.');
+  else if (!riverWorst) why.push(Math.max(q6, q24) > 0 ? `Up to ${Math.max(q6, q24).toFixed(2)}" of rain forecast in the next ${q24 >= q6 ? '24' : '6'} hours, less than a 1-year storm. Rivers are below flood stages.` : 'No significant rain in the NWS forecast, and rivers are below flood stages.');
   const el = $('level'); el.className = 'pill ' + lvl; el.textContent = {low: 'Normal', watch: 'Watch', elev: 'Elevated', high: 'High'}[lvl];
   $('levelTitle').textContent = title; $('levelWhy').textContent = why.join(' ');
 }
@@ -876,13 +876,13 @@ $('btnSar').onclick = () => {
   const feats = [].concat(scen.extent.features.map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `Flooding ${f.properties.depth_class}`, description: tag, class: 'Shape', fill: f.properties.depth_class === '3+ ft' ? '#08308C' : '#3182CE', 'fill-opacity': .35, stroke: '#08308C', 'stroke-width': 1}})),
     scen.roads.features.filter(f => roadOK(f.properties)).map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `${f.properties.name}: ${f.properties.max_ft.toFixed(1)} ft`, description: `${tag}. About ${f.properties.len_ft} ft of road under water.`, class: 'Shape', stroke: f.properties.max_ft >= 2 ? '#E0352B' : '#F08A24', 'stroke-width': 5}})),
     scen.crossings.features.filter(f => xingOK(f.properties)).map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `${f.properties.road || 'Road'} crossing: ${f.properties.overtop_ft.toFixed(1)} ft over`, description: `${f.properties.kind} ${f.properties.id} over ${f.properties.stream}. ${tag}`, class: 'Marker', 'marker-color': f.properties.overtop_ft > 1 ? 'E0352B' : 'F08A24', 'marker-symbol': 'danger'}})));
-  download(`Brandywine_${scen.meta.id}_SARTopo.geojson`, JSON.stringify({type: 'FeatureCollection', features: feats}), 'application/geo+json');
+  download(`${SITE.slug || 'Brandywine'}_${scen.meta.id.replace('+', '_with_')}_SARTopo.geojson`, JSON.stringify({type: 'FeatureCollection', features: feats}), 'application/geo+json');
 };
 $('btnCsv').onclick = () => {
   if (!scen) return; const rows = [['road', 'max_depth_ft', 'approx_length_ft', 'evac_route', 'main_road', 'owner', 'lat', 'lon', 'storm']];
   scen.roads.features.filter(f => roadOK(f.properties)).sort((a, b) => b.properties.max_ft - a.properties.max_ft).forEach(f => { const p = f.properties, c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
     rows.push([p.name, p.max_ft, p.len_ft, p.evac ? 'yes' : '', p.major ? 'yes' : '', p.owner || '', c[1], c[0], scen.meta.name]); });
-  download(`Brandywine_${scen.meta.id}_road_closures.csv`, rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
+  download(`${SITE.slug || 'Brandywine'}_${scen.meta.id.replace('+', '_with_')}_road_closures.csv`, rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 };
 
 // ------------------------------------------------------------------ tooltips
