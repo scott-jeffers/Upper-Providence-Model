@@ -714,7 +714,7 @@ function renderGaugePick() {
   $('gpick').innerHTML = (WS ? `<button class="grow ws ${curGauge ? '' : 'on'}" id="gWs"><div><div class="nm">${esc(SITE.wsLabel)}</div><div class="meta">Every area colored by its gauge's NWS flood levels</div></div></button>` : '') + GAUGE_ORDER.filter(l => GM[l]).map(l => gaugeRow(l, l === curGauge ? 'on' : '')).join('') + tw + link;
   const toTop = () => { if (SIMPLE && isPhone()) return scrollTo({top: 0, behavior: 'smooth'}); if (SIMPLE) { const r = $('gdetail').getBoundingClientRect(); if (r.top < 0 || r.top > innerHeight * .6) $('gdetail').scrollIntoView({block: 'start', behavior: 'smooth'}); } };
   $('gpick').querySelectorAll('[data-g]').forEach(b => b.onclick = async () => { await pickGauge(b.dataset.g, true); toTop(); });
-  if ($('gWs')) $('gWs').onclick = async () => { await showWatershed(true); toTop(); };
+  if ($('gWs')) $('gWs').onclick = async () => { await showWatershed(false); toTop(); };
   wireTwp($('gpick'));
 }
 function renderNowGauges() {
@@ -725,7 +725,7 @@ function renderNowGauges() {
 }
 
 // ---- whole-watershed NWS flood-level map: every area colored by the NWS level (at its governing gauge) at which it first floods
-let WS = null, wsVals = null, wsMode = 'all';
+let WS = null, wsVals = null, wsMode = 'all', wsFitted = false;
 const wsMeta = (SITE.watershed ? fetch(SITE.watershed + '?v=' + SITE.v) : Promise.reject()).then(r => r.json()).then(j => (WS = j)).catch(() => null);
 const WS_RGB = [null, CATRGB.action, CATRGB.minor, CATRGB.moderate, CATRGB.major, CATRGB.record];
 const levelOf = (gi, stage) => stage == null || !isFinite(stage) ? 0 : WS.levels[gi].filter(v => stage >= v).length;
@@ -769,7 +769,7 @@ async function showWatershed(fit) {
   $('wsModes').querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { wsMode = b.dataset.ws; $('wsModes').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); $('wsLevel').value = ''; drawWs(); });
   $('wsLevel').onchange = () => { if (!$('wsLevel').value) return; wsMode = $('wsLevel').value; $('wsModes').querySelectorAll('[data-ws]').forEach(x => x.classList.remove('on')); $('wsLevel').classList.add('on'); drawWs(); };
   applyVis(); drawWs(); renderLegend();
-  if (fit) { const b = WS.bounds; map.fitBounds(SITE.wsFit || [[b[0][1], b[0][0]], [b[1][1], b[1][0]]], {padding: isPhone() ? 10 : 40, duration: 900, pitch: 0, bearing: 0}); }
+  if (fit && !wsFitted) { wsFitted = true; const b = WS.bounds; map.fitBounds(SITE.wsFit || [[b[0][1], b[0][0]], [b[1][1], b[1][0]]], {padding: isPhone() ? 10 : 40, duration: 900, pitch: 0, bearing: 0}); }
 }
 const RUNNAME = {p03: '10-yr 6-hr', p14: '10-yr 24-hr', p17: '100-yr', p19w: 'Ida'};
 function confidence(m, s) {
@@ -787,7 +787,7 @@ function renderGaugeDetail() {
   const bands = cutoffs.slice(0, -1).map((v, i) => `<span class="band" style="left:${pct(v)}%;width:${pct(cutoffs[i + 1]) - pct(v)}%;background:${colors[i]}"></span>`).join('');
   const mk = (v, cls, t) => v == null || !isFinite(v) || v < m.stage_min || v > m.stage_max ? '' : `<span class="mk ${cls}" style="left:${pct(v)}%">${t}</span>`;
   const ticks = []; for (let t = Math.ceil(m.stage_min / 2) * 2; t <= m.stage_max; t += 2) ticks.push(`<span>${t}</span>`);
-  $('gdetail').innerHTML = `<div class="gd">
+  $('gdetail').innerHTML = `<div class="gd">${WS ? `<button class="gback" id="gBack" aria-label="Back to the ${esc(SITE.wsLabel.toLowerCase())} map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(SITE.wsLabel)}</button>` : ''}
     <div class="gd-h"><div><h3>${esc(m.name)}</h3><div class="meta">USGS ${m.usgs} · NWS ${lid}${now != null ? ` · now ${now.toFixed(1)} ft` : ''}</div></div></div>
     <div class="stagebig"><b id="gsVal">${gStage.toFixed(1)} ft</b><span id="gsCat"></span></div>
     <div class="staff">${bands}${mk(now, 'now', 'Now')}${mk(fc, 'fc', 'Forecast')}${mk(rec && rec.stage, 'rec', rec ? 'Record ' + rec.date.slice(0, 4) : '')}
@@ -800,6 +800,7 @@ function renderGaugeDetail() {
     <div class="crests">Highest crests: ${m.crests.slice(0, 4).map(c => `${c.stage.toFixed(1)} ft (${c.date.slice(0, 4)})`).join(', ')}</div>
     <div class="links"><a href="https://water.noaa.gov/gauges/${lid.toLowerCase()}" target="_blank" rel="noopener">NOAA forecast and hydrograph</a><a href="https://waterdata.usgs.gov/monitoring-location/${m.usgs}/" target="_blank" rel="noopener">USGS gauge page</a></div>
   </div>`;
+  if ($('gBack')) $('gBack').onclick = async () => { await showWatershed(false); if (SIMPLE && isPhone()) scrollTo({top: 0, behavior: 'smooth'}); };
   const r = $('gsR'); r.oninput = () => setStage(+r.value);
   $('gdetail').querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStage(+b.dataset.st));
   setStage(gStage);
