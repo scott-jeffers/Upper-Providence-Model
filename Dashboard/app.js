@@ -119,8 +119,7 @@ function addLayers() {
   S('femaLo', SITE.femaWide ? {type: 'image', url: SITE.femaWide.img, coordinates: SITE.femaWide.coords} : rast(exportTiles(NFHL, 28, 4), {tileSize: 512, attribution: 'FEMA NFHL', maxzoom: 13}));
   S('past1h', rast(IEM + 'q2-n1p-900913/{z}/{x}/{y}.png')); S('past24h', rast(IEM + 'q2-p24h-900913/{z}/{x}/{y}.png')); S('past72h', rast(IEM + 'q2-p72h-900913/{z}/{x}/{y}.png'));
   S('qpf', rast(exportTiles(QPF, 7), {tileSize: 512, attribution: 'NWS WPC'}));
-  S('flood', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
-  S('floodR', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  FLOOD_LAYERS.forEach(id => S(id, {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])}));
   S('fcat', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('wshed', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('wshed2', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
@@ -131,9 +130,8 @@ function addLayers() {
   const hidden = {visibility: 'none'};
   ['past1h', 'past24h', 'past72h'].forEach(k => L({id: k, type: 'raster', source: k, layout: hidden, paint: {'raster-opacity': .7}}));
   L({id: 'qpf', type: 'raster', source: 'qpf', layout: hidden, paint: {'raster-opacity': .62}});
-  L({id: 'flood', type: 'raster', source: 'flood', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
-  L({id: 'floodR', type: 'raster', source: 'floodR', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
-  L({id: 'femaLo', type: 'raster', source: 'femaLo', maxzoom: 13, layout: hidden, paint: {'raster-opacity': .7, 'raster-fade-duration': 0}});
+  FLOOD_LAYERS.forEach(id => L({id, type: 'raster', source: id, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}));
+  L({id: 'femaLo', type: 'raster', source: 'femaLo', maxzoom: 13, layout: hidden, paint: {'raster-opacity': .45, 'raster-fade-duration': 0}});
   L({id: 'fema', type: 'raster', source: 'fema', minzoom: 13, layout: hidden, paint: {'raster-opacity': .6}});
   L({id: 'wshed2', type: 'raster', source: 'wshed2', maxzoom: 12.5, layout: hidden, paint: {'raster-opacity': .9, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'wshed', type: 'raster', source: 'wshed', minzoom: 12.5, layout: hidden, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
@@ -247,7 +245,7 @@ function updateBanner() {
 }
 function applyVis() {
   if (!map.getLayer('flood')) return; updateBanner();
-  vis(['flood', 'floodR'], !!state.flood && allowed('flood')); vis(['roads', 'roads-case'], !!state.roads && allowed('roads')); vis('xings', !!state.xings && allowed('xings'));
+  vis(FLOOD_LAYERS, !!state.flood && allowed('flood')); vis(['roads', 'roads-case'], !!state.roads && allowed('roads')); vis('xings', !!state.xings && allowed('xings'));
   const b = !!state.bldg && allowed('bldg'); vis(['bpts', 'bpts2'], b); vis('bfp', b && !is3d); vis('bfp3d', b && is3d);
   vis(['fcat', 'reach'], !!state.fcat && allowed('fcat')); vis(['wshed', 'wshed2'], !!state.fcat && allowed('wshed'));
 }
@@ -273,7 +271,7 @@ function buildPanel() {
     ev.preventDefault(); const d = LAYERS.find(x => x.id === rr.dataset.for); d.val = b.dataset.c;
     rr.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     if (state[d.id]) { d.rm(); d.add(d.val); } else toggle(d.id, true); renderLegend(); }));
-  body.querySelectorAll('[data-op]').forEach(r => r.oninput = () => [].concat(r.dataset.op === 'flood' ? ['flood', 'floodR'] : r.dataset.op).forEach(id => map.setPaintProperty(id, 'raster-opacity', r.value / 100)));
+  body.querySelectorAll('[data-op]').forEach(r => r.oninput = () => [].concat(r.dataset.op === 'flood' ? FLOOD_LAYERS : r.dataset.op).forEach(id => map.setPaintProperty(id, 'raster-opacity', r.value / 100)));
   LAYERS.forEach(d => { if (d.on) toggle(d.id, true); });
 }
 function openSheet(btn, panel, open) {
@@ -357,7 +355,7 @@ function setTab(t) {
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 
 // ------------------------------------------------------------------ flood scenarios
-const VIEWS = {critical: {road: 2.0, roadLen: 150, mainRoad: 1.0, xing: 1.0, bldg: 3.0, depth: 1.0}, all: {road: 1.0, roadLen: 50, mainRoad: 1.0, xing: 0.5, bldg: 1.5, depth: 0.5}};
+const VIEWS = {critical: {road: 2.0, roadLen: 150, mainRoad: 1.0, xing: 1.0, bldg: 3.0, depth: 0.5}, all: {road: 1.0, roadLen: 50, mainRoad: 1.0, xing: 0.5, bldg: 1.5, depth: 0.5}};
 let view = 'critical'; const TH = () => VIEWS[view];
 const roadOK = p => (p.max_ft >= TH().road && p.len_ft >= TH().roadLen) || ((p.evac || p.major) && p.max_ft >= TH().mainRoad && p.len_ft >= 50);
 const xingOK = p => p.overtop_ft >= TH().xing && p.overtop_ft > 0 && !!(p.road && String(p.road).trim());
@@ -381,6 +379,32 @@ function decodePNG(url) {
     .catch(() => new Promise(res => { const im = new Image(); im.onload = () => res(read(im)); im.onerror = () => res(null); im.src = url; }));
 }
 const sameGrid = (a, b) => a && b && a.w === b.w && a.h === b.h;
+// Flood images are drawn at three sizes: full detail, and 3x3 and 9x9 overviews. A browser shrinking a big image skips
+// pixels, so narrow streams flickered out when zoomed out. In an overview each pixel takes the deepest water in its
+// block for its color and the share of the block that is wet for its opacity, so thin channels stay visible without
+// being drawn wider than they are. Same data and the same 0.5 ft rule at every size.
+const FLOOD_LAYERS = ['flood', 'flood3', 'flood9', 'floodR', 'floodR3', 'floodR9'];
+function paintLevels(sc, v, mask) {
+  if (!sc || !v) return null;
+  const k = sc.value_scale, thr = TH().depth, ft = new Float32Array(v.w * v.h);
+  for (let p = 0, i = 0; p < ft.length; p++, i += 4) { const q = v.d[i]; if (q >= 250) continue; const f = q * k; if (f < thr) continue;
+    if (mask && mask.d[i] < 250 && mask.d[i] * k >= thr) continue; ft[p] = f; }
+  const draw = n => { const w = Math.ceil(v.w / n), h = Math.ceil(v.h / n), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'), img = x.createImageData(w, h), o = img.data;
+    for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) { let m = 0, cnt = 0, tot = 0;
+      for (let yy = Y * n, ye = Math.min(v.h, yy + n); yy < ye; yy++) { const r = yy * v.w; for (let xx = X * n, xe = Math.min(v.w, xx + n); xx < xe; xx++) { tot++; const f = ft[r + xx]; if (f) { cnt++; if (f > m) m = f; } } }
+      if (!m) continue; let col = null; for (const [bb, cc] of BINS) if (m >= bb) col = cc;
+      if (col) { const j = (Y * w + X) * 4, a = n === 1 ? 1 : Math.min(1, cnt / tot * n); o[j] = col[0]; o[j + 1] = col[1]; o[j + 2] = col[2]; o[j + 3] = Math.round(col[3] * a); } }
+    x.putImageData(img, 0, 0); return c.toDataURL(); };
+  // zoom at which one image pixel is one screen pixel
+  const [[s0, w0], [n0, e0]] = sc.bounds, pxm = (e0 - w0) * 111320 * Math.cos((s0 + n0) / 2 * Math.PI / 180) / v.w, z1 = Math.log2(156543 * Math.cos((s0 + n0) / 2 * Math.PI / 180) / pxm);
+  return {urls: [draw(1), draw(3), draw(9)], cuts: [z1 - 1.3, z1 - 2.9]};
+}
+function setFlood(base, sc, lv) {
+  const ids = [base, base + '3', base + '9'];
+  ids.forEach((id, i) => map.getSource(id).updateImage(lv ? {url: lv.urls[i], coordinates: corners(sc.bounds)} : {url: BLANK, coordinates: NOWHERE}));
+  if (lv) { map.setLayerZoomRange(ids[0], lv.cuts[0], 24); map.setLayerZoomRange(ids[1], lv.cuts[1], lv.cuts[0]); map.setLayerZoomRange(ids[2], 0, lv.cuts[1]); }
+}
 function paint(sc, v, mask) {      // mask: grid whose wet pixels hide this layer (river wins)
   if (!sc || !v) return BLANK;
   const c = document.createElement('canvas'); c.width = v.w; c.height = v.h;
@@ -410,8 +434,8 @@ function mergeScen(r, l) {
 }
 const NOWHERE = corners([[39.9, -75.8], [40, -75.7]]);
 function drawScenario() {
-  map.getSource('flood').updateImage(scL ? {url: paint(scL, vL, sameGrid(vR, vL) ? vR : null), coordinates: corners(scL.bounds)} : {url: BLANK, coordinates: NOWHERE});
-  map.getSource('floodR').updateImage(scR ? {url: paint(scR, vR), coordinates: corners(scR.bounds)} : {url: BLANK, coordinates: NOWHERE});
+  setFlood('flood', scL, scL ? paintLevels(scL, vL, sameGrid(vR, vL) ? vR : null) : null);
+  setFlood('floodR', scR, scR ? paintLevels(scR, vR) : null);
   const f = (fc, ok) => ({type: 'FeatureCollection', features: scen ? fc.features.filter(z => ok(z.properties)) : []});
   map.getSource('roads').setData(scen ? f(scen.roads, roadOK) : EMPTY);
   map.getSource('xings').setData(scen ? f(scen.crossings, xingOK) : EMPTY);
@@ -506,7 +530,7 @@ async function applyAuto() { if (!$('autoMatch').checked) return; const m = matc
 $('autoMatch').onchange = applyAuto;
 function setView(v) {
   view = v; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
-  $('viewNote').textContent = v === 'critical' ? 'Roads with 2 ft+ of water over 150 ft+ (main roads 1 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, flooding 1 ft+ deep.'
+  $('viewNote').textContent = v === 'critical' ? 'Roads with 2 ft+ of water over 150 ft+ (main roads 1 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, flooding 0.5 ft+ deep.'
     : 'Roads with 1 ft+ over 50 ft+, crossings with ½ ft+ over the road, buildings with 1½ ft+ alongside, flooding ½ ft+ deep.';
   drawScenario();
 }
