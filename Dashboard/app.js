@@ -11,7 +11,7 @@ const SITE = Object.assign({
   gaugeOrder: ['DWNP1', 'CDFP1', 'MODP1', 'COTP1', 'HNBP1'],
   gaugeMaps: 'data/gauges/gauges.json', watershed: 'data/gauges/watershed.json', wsLabel: 'Whole watershed',
   wsNote: 'Areas: Honey Brook and Coatesville for the upper West Branch, Modena for the lower West Branch, Downingtown for the East Branch and Valley Creek, Chadds Ford for Buck &amp; Doe Run and the main stem.',
-  atlas: '../County/', referenceStorm: '10yr-6-hr', referenceNote: 'It is the run that covers the whole watershed.',
+  atlas: '../County/', referenceStorm: '10yr-6-hr', referenceNote: '',
   river: null, township: null, gaugeLink: null,
   downloads: {release: 'https://github.com/scott-jeffers/exton-stormwater/releases/download/brandywine-models-v0.9/', notes: 'https://github.com/scott-jeffers/exton-stormwater/releases/tag/brandywine-models-v0.9',
     readme: 'https://github.com/scott-jeffers/exton-stormwater/tree/main/BrandywineModels', license: 'https://github.com/scott-jeffers/exton-stormwater/blob/main/NOTICE.md',
@@ -284,9 +284,44 @@ $('btnDl').onclick = () => { openSheet($('btnDl'), $('dlPanel')); openSheet($('b
 if (DL) $('dlClose').onclick = () => openSheet($('btnDl'), $('dlPanel'), false);
 
 // ------------------------------------------------------------------ tabs
-const SINGLE = SITE.layout === 'single';   // one scrolling panel (conditions, then the flood map) with no tabs
-let tab = SINGLE ? 'single' : 'now';
+const SINGLE = SITE.layout === 'single', SIMPLE = SITE.layout === 'simple', PICK = SINGLE || SIMPLE;   // one scrolling panel (conditions, then the flood map) with no tabs
+let tab = SINGLE ? 'single' : SIMPLE ? 'gauges' : 'now';
 if (SINGLE) { document.body.classList.add('single'); $('pane-flood').hidden = false; $('pane-gauges').hidden = true; }
+// simple layout: one panel. The map shows either the NWS flood levels (default) or a storm flood map;
+// road, crossing and building details sit in a closed section under the storm map.
+let mode = 'levels';
+function setMode(m) {
+  mode = m; tab = m === 'levels' ? 'gauges' : 'flood';
+  document.querySelectorAll('#modeSeg button').forEach(b => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('pane-gauges').hidden = m !== 'levels'; $('pane-flood').hidden = m !== 'storm';
+  document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
+  if (m === 'levels' && !curGauge) { if (SITE.watershed) showWatershed(true); else if (GM && GAUGE_ORDER[0]) pickGauge(GAUGE_ORDER[0], true); }
+  if (m === 'storm') map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 700, pitch: map.getPitch()});
+  applyVis(); renderLegend();
+}
+if (SIMPLE) {
+  document.body.classList.add('simple');
+  const ng = $('nowGauges'); ng.hidden = true; if (ng.previousElementSibling && ng.previousElementSibling.matches('h2')) ng.previousElementSibling.hidden = true;
+  // map mode switch
+  const sw = document.createElement('div'); sw.className = 'modebox';
+  sw.innerHTML = `<h2 class="h">Flood map</h2><div class="seg mode" id="modeSeg" role="group" aria-label="What the map shows">
+    <button data-mode="levels" class="on" aria-pressed="true"><b>River flood levels</b><span>Where water reaches at each NWS level</span></button>
+    <button data-mode="storm" aria-pressed="false"><b>Storm flooding</b><span>Modeled depth for a rainstorm</span></button></div>`;
+  $('pane-now').after(sw); sw.after($('pane-gauges')); $('pane-gauges').after($('pane-flood'));
+  sw.querySelectorAll('button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  // rain moves below the map controls
+  const rain = document.createElement('section'); rain.className = 'pane rainbox'; const q = $('qpfIssued'), r = q.previousElementSibling, h = r.previousElementSibling, c = q.nextElementSibling;
+  [h, r, q, c].forEach(x => x && rain.appendChild(x)); $('pane-flood').after(rain);
+  // road, crossing and building details: closed by default, and the road layer only shows while open
+  const det = document.createElement('details'); det.className = 'roadbox'; det.id = 'roadBox';
+  det.innerHTML = '<summary><span>Roads, crossings and buildings</span><span class="hint">Closures to expect in this storm, with exports for crews</span></summary>';
+  const pf = $('pane-flood'); [...pf.children].slice([...pf.children].indexOf($('viewSeg'))).forEach(x => det.appendChild(x)); pf.appendChild(det);
+  det.addEventListener('toggle', () => toggle('roads', det.open));
+  const rd = LAYERS.find(d => d.id === 'roads'); if (rd) rd.on = false;
+  $('pane-gauges').hidden = false; $('pane-flood').hidden = true;
+  $('gpick').before($('gdetail'));
+  const ld = $('pane-gauges').querySelector('.lede'); if (ld) ld.textContent = 'Colors show the NWS flood level at which each place first gets wet. Pick a gauge to try any river level.';
+}
 // single layout: the NWS flood-level maps sit in one collapsible section at the bottom; opening it swaps the map to that view
 if (SINGLE && (SITE.gaugeMaps || SITE.watershed)) {
   const box = document.createElement('details'); box.className = 'lvlbox'; box.id = 'lvlBox';
@@ -300,6 +335,7 @@ if (SINGLE && (SITE.gaugeMaps || SITE.watershed)) {
   });
 }
 function setTab(t) {
+  if (SIMPLE) return setMode(t === 'gauges' ? 'levels' : 'storm');
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
   ['now', 'flood', 'gauges'].forEach(k => $('pane-' + k).hidden = k !== t);
@@ -381,7 +417,7 @@ function stormCard(c) {
 }
 function renderStorms() {
   const avail = CAT.filter(c => c.available);
-  if (SINGLE) {
+  if (PICK) {
     const opt = (c, sel) => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>${esc(c.short || c.name)}${c.sub ? ' · ' + esc(c.sub) : ''}</option>`;
     const sel = (slot, lab, cur) => `<label class="pick"><span>${esc(lab)}</span><select data-slot="${slot}"><option value="">None</option>${avail.filter(c => slotOf(c) === slot).map(c => opt(c, cur)).join('')}</select></label>`;
     $('storms').innerHTML = RIVER ? sel('R', (SITE.river.label || 'River flood') + ' (drawn on top)', selR) + sel('L', SITE.river.localLabel || 'Local storm', selL) : sel('L', 'Storm', selL);
@@ -455,7 +491,8 @@ function matchScenario() {
   }
   return {river, local, note: notes.join(' '), example: !liveStorm && !!local};
 }
-async function applyAuto() { if (!$('autoMatch').checked) return; const m = matchScenario(); $('scenNote').innerHTML = m.note; scenWhy = m.example ? 'example' : liveStorm ? 'forecast' : 'none'; await chooseScenarios(m.river ? m.river.id : null, m.local ? m.local.id : null, false); applyVis(); }
+let autoOnce = false;
+async function applyAuto() { if (!$('autoMatch').checked) return; const m = matchScenario(); $('scenNote').innerHTML = m.note; scenWhy = m.example ? 'example' : liveStorm ? 'forecast' : 'none'; if (SIMPLE && !autoOnce) { autoOnce = true; if (liveStorm) setMode('storm'); } await chooseScenarios(m.river ? m.river.id : null, m.local ? m.local.id : null, false); applyVis(); }
 $('autoMatch').onchange = applyAuto;
 function setView(v) {
   view = v; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
@@ -568,8 +605,9 @@ function renderGaugePick() {
   const tw = twpKeys().map(twpRow).join(''), link = SITE.gaugeLink ? `<a class="grow" href="${SITE.gaugeLink[0]}"><div><div class="nm">${esc(SITE.gaugeLink[1])}</div><div class="meta">${esc(SITE.gaugeLink[2] || '')}</div></div></a>` : '';
   if (!GM) { $('gpick').innerHTML = (tw || '') + link || '<div class="muted">No flood-stage gauges for this area.</div>'; wireTwp($('gpick')); return; }
   $('gpick').innerHTML = (WS ? `<button class="grow ws ${curGauge ? '' : 'on'}" id="gWs"><div><div class="nm">${esc(SITE.wsLabel)}</div><div class="meta">Every area colored by its gauge's NWS flood levels</div></div></button>` : '') + GAUGE_ORDER.filter(l => GM[l]).map(l => gaugeRow(l, l === curGauge ? 'on' : '')).join('') + tw + link;
-  $('gpick').querySelectorAll('[data-g]').forEach(b => b.onclick = () => pickGauge(b.dataset.g, true));
-  if ($('gWs')) $('gWs').onclick = () => showWatershed(true);
+  const toTop = () => { if (SIMPLE && isPhone()) return scrollTo({top: 0, behavior: 'smooth'}); if (SIMPLE) { const r = $('gdetail').getBoundingClientRect(); if (r.top < 0 || r.top > innerHeight * .6) $('gdetail').scrollIntoView({block: 'start', behavior: 'smooth'}); } };
+  $('gpick').querySelectorAll('[data-g]').forEach(b => b.onclick = async () => { await pickGauge(b.dataset.g, true); toTop(); });
+  if ($('gWs')) $('gWs').onclick = async () => { await showWatershed(true); toTop(); };
   wireTwp($('gpick'));
 }
 function renderNowGauges() {
@@ -616,7 +654,7 @@ async function showWatershed(fit) {
   $('gdetail').innerHTML = `<div class="gd"><div class="gd-h"><div><h3>${esc(SITE.wsLabel)}</h3><div class="meta">Each place takes the NWS levels of the gauge it drains past</div></div></div>
     <div class="quick" id="wsModes">${modes.map(([k, t]) => `<button class="chip${k === wsMode ? ' on' : ''}" data-ws="${k}">${t}</button>`).join('')}<select class="chip lvsel${/^\d$/.test(wsMode) ? ' on' : ''}" id="wsLevel" aria-label="Show every area at one NWS level"><option value="">Pick a level…</option>${['Action', 'Minor', 'Moderate', 'Major'].map((t, i) => `<option value="${i + 1}"${wsMode === String(i + 1) ? ' selected' : ''}>All at ${t}</option>`).join('')}</select></div>
     <p class="note" id="wsNote"></p>
-    <div class="conf">Colors show the NWS level, at the governing gauge, at which each place first gets wet. ${SITE.wsNote} Between our design-storm runs the water surface is interpolated, so the map treats a storm as even across each gauge's area. Real storms vary, and each gauge's NWS levels stand for a different size of flood, so compare colors within an area, not between areas.</div></div>`;
+    <${SIMPLE ? 'details class="conf"><summary>How to read this map</summary' : 'div class="conf"'}>Colors show the NWS level, at the governing gauge, at which each place first gets wet. ${SITE.wsNote} Between our design-storm runs the water surface is interpolated, so the map treats a storm as even across each gauge's area. Real storms vary, and each gauge's NWS levels stand for a different size of flood, so compare colors within an area, not between areas.</${SIMPLE ? 'details' : 'div'}></div>`;
   $('wsModes').querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { wsMode = b.dataset.ws; $('wsModes').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); $('wsLevel').value = ''; drawWs(); });
   $('wsLevel').onchange = () => { if (!$('wsLevel').value) return; wsMode = $('wsLevel').value; $('wsModes').querySelectorAll('[data-ws]').forEach(x => x.classList.remove('on')); $('wsLevel').classList.add('on'); drawWs(); };
   applyVis(); drawWs(); renderLegend();
@@ -1005,6 +1043,7 @@ map.on('load', () => {
   map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 0});
   document.querySelectorAll('.maplibregl-ctrl-attrib').forEach(a => a.classList.remove('maplibregl-compact-show'));
   refreshAll();
+  if (SIMPLE) setMode('levels');
   setInterval(refreshAll, 5 * 60 * 1000);
 });
 })();
