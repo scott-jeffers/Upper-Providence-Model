@@ -281,6 +281,18 @@ if (DL) $('dlClose').onclick = () => openSheet($('btnDl'), $('dlPanel'), false);
 const SINGLE = SITE.layout === 'single';   // one scrolling panel (conditions, then the flood map) with no tabs
 let tab = SINGLE ? 'single' : 'now';
 if (SINGLE) { document.body.classList.add('single'); $('pane-flood').hidden = false; $('pane-gauges').hidden = true; }
+// single layout: the NWS flood-level maps sit in one collapsible section at the bottom; opening it swaps the map to that view
+if (SINGLE && (SITE.gaugeMaps || SITE.watershed)) {
+  const box = document.createElement('details'); box.className = 'lvlbox'; box.id = 'lvlBox';
+  box.innerHTML = '<summary><span>NWS flood-level maps</span><span class="hint">Where water reaches at the action, minor, moderate and major stages</span></summary>';
+  const pg = $('pane-gauges'); pg.hidden = false; pg.classList.add('in-box'); box.appendChild(pg); $('pane-flood').after(box);
+  box.addEventListener('toggle', () => {
+    document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
+    if (box.open) { tab = 'gauges'; if (!curGauge) { if (SITE.watershed) showWatershed(true); else if (GM && GAUGE_ORDER[0]) pickGauge(GAUGE_ORDER[0], true); else renderGaugePick(); } }
+    else { tab = 'single'; map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40}); }
+    applyVis(); renderLegend();
+  });
+}
 function setTab(t) {
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
