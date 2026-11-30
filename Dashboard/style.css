@@ -87,7 +87,7 @@ a{color:var(--river)}
 .chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
 
 /* flood maps */
-.switch{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;font-weight:500}
+.switch{position:relative;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;font-weight:500}
 .switch input{position:absolute;opacity:0;width:1px;height:1px}
 .switch .track{width:38px;height:22px;border-radius:11px;background:#c4ced6;position:relative;flex:none;transition:background .15s}
 .switch .track::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
@@ -393,3 +393,4 @@ details.conf[open]>summary{margin-bottom:6px}
 .simple #wsModes .lvsel{min-width:0;flex:1}
 .simple #gdetail .gd{padding:10px 12px}
 .roadbox>summary .hint{display:none}
+@media (min-width:821px){html,body{overflow:hidden}}
