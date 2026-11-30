@@ -518,7 +518,7 @@ async function pickGauge(lid, fit) {
   if (!gVals[lid]) gVals[lid] = await decodePNG(GBASE + m.img + '?v=' + SITE.v);
   const now = liveStage(lid);
   gStage = Math.min(m.stage_max, Math.max(m.stage_min, now != null && now >= m.cats.action.stage ? now : m.cats.minor.stage));
-  map.getSource('reach').setData({type: 'Feature', geometry: {type: 'LineString', coordinates: m.reach.map(p => [p[0], p[1]])}, properties: {}});
+  map.getSource('reach').setData((m.reach || []).length > 1 ? {type: 'Feature', geometry: {type: 'LineString', coordinates: m.reach.map(p => [p[0], p[1]])}, properties: {}} : EMPTY);
   applyVis(); renderGaugePick(); renderGaugeDetail(); drawFcat();
   if (fit) { const b = m.bounds; map.fitBounds([[b[0][1], b[0][0]], [b[1][1], b[1][0]]], {padding: isPhone() ? 20 : 60, duration: 900, pitch: is3d ? 55 : 0}); }
 }

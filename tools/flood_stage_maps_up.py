@@ -115,7 +115,8 @@ for zi, lid in enumerate(GORDER[:2]):
     rs = list(m['run_stage'].values())
     gj[lid] = dict(lid=lid, usgs=m['usgs'], name=m['name'], lat=m['lat'], lon=m['lon'], river=GAUGES[lid]['river'], cats=m['cats'], crests=m['crests'], impacts=m['impacts'],
         bounds=[[round(bs, 6), round(bw, 6)], [round(bn, 6), round(be, 6)]], img=f'data/gauges/{lid}.png', offset=off,
-        stage_min=float(lo), stage_max=float(hi), run_stage=m['run_stage'], model_range=[min(rs), max(rs)], reach=[[round(a, 5), round(b, 5)] for a, b in rl],
+        stage_min=float(lo), stage_max=float(hi), run_stage=m['run_stage'], model_range=[min(rs), max(rs)], reach=[],  # unordered cell points draw as zigzags; the river channel colour already shows the reach
+
         rating=[[round(float(a), 2) for a in m['rating'][0][::5]], [round(float(a)) for a in m['rating'][1][::5]]])
     # watershed: first NWS level
     levels = [m['cats'][k]['stage'] for k in ('action', 'minor', 'moderate', 'major')] + [max(rec, m['cats']['major']['stage'] + 1)]
