@@ -1,750 +1,914 @@
-/* Upper Providence River Flood Watch — live weather + HEC-RAS flood scenarios
-   Runs as a plain web page (open index.html or host the folder). No build step. */
+/* Brandywine Flood Watch: live rain and river conditions, HEC-RAS flood maps and NWS flood-stage maps.
+   Plain web page (no build step). Map: MapLibre GL. */
 (function () {
 'use strict';
 
-// ------------------------------------------------------------------ config
+// ------------------------------------------------------------------ config (each site sets window.SITE in its index.html; defaults = Brandywine)
+const SITE = Object.assign({
+  name: 'Brandywine Flood Watch', v: '20261130c',
+  fit: [[-75.99, 39.86], [-75.55, 40.15]], center: [-75.76, 40.0], zoom: 10.2,
+  gaugeBbox: [-76.05, 39.84, -75.50, 40.20],
+  gaugeOrder: ['DWNP1', 'CDFP1', 'MODP1', 'COTP1', 'HNBP1'],
+  gaugeMaps: 'data/gauges/gauges.json', watershed: 'data/gauges/watershed.json', wsLabel: 'Whole watershed',
+  wsNote: 'Areas: Honey Brook and Coatesville for the upper West Branch, Modena for the lower West Branch, Downingtown for the East Branch and Valley Creek, Chadds Ford for Buck &amp; Doe Run and the main stem.',
+  atlas: '../County/', referenceStorm: '10yr-6-hr', referenceNote: 'It is the run that covers the whole watershed.',
+  river: null, township: null, gaugeLink: null,
+  downloads: {release: 'https://github.com/scott-jeffers/exton-stormwater/releases/download/brandywine-models-v0.9/', notes: 'https://github.com/scott-jeffers/exton-stormwater/releases/tag/brandywine-models-v0.9',
+    readme: 'https://github.com/scott-jeffers/exton-stormwater/tree/main/BrandywineModels', license: 'https://github.com/scott-jeffers/exton-stormwater/blob/main/NOTICE.md',
+    blurb: 'HEC-RAS 2D projects, draft v0.9 for review. Each zip has geometry, plans, terrain and boundary data.',
+    files: [['M01_ValleyCreek.zip', 'Valley Creek (Exton)', '278 MB'], ['M02_Downingtown.zip', 'Downingtown (East Branch)', '468 MB'], ['M03_UpperEastBranch_MarshCreek.zip', 'Upper East Branch and Marsh Creek', '936 MB'],
+      ['M04_WestBranch_Coatesville.zip', 'West Branch and Coatesville', '931 MB'], ['M05_BrandywineMain.zip', 'Brandywine main stem to Chadds Ford', '376 MB'], ['M12_BuckDoeRun.zip', 'Buck and Doe Run', '521 MB'],
+      ['S01_Downingtown_MaryStWetland.zip', 'Study: Mary St wetland, Downingtown', '396 MB']]}
+}, window.SITE || {});
 const M = window.MODEL_LAYERS;
 const CAT = window.SCENARIO_INDEX || [];
 const A14 = M.atlas14;
-const CENTER = [A14.lat, A14.lon];                 // watershed centroid
-const WS_BBOX = [-75.565, 40.105, -75.43, 40.235]; // model domain bounds (lon/lat)
-const GAUGE_BBOX = [-75.70, 40.08, -75.33, 40.30];  // Pottstown to Norristown
+const CENTER = [A14.lat, A14.lon];
+const GAUGE_BBOX = SITE.gaugeBbox;
 const IEM = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
 const QPF = 'https://mapservices.weather.noaa.gov/vector/rest/services/precip/wpc_qpf/MapServer';
 const NFHL = 'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer';
 const USGS = 'https://api.waterdata.usgs.gov/ogcapi/v0/collections/';
+const NWPS = 'https://api.water.noaa.gov/nwps/v1/gauges/';
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const ATLAS = SITE.atlas;
 const FLOOD_EVENTS = /flood|flash|hydrolog|heavy rain|tropical|hurricane/i;
+const HAS_PIPES = !!(M.pipes && M.pipes.features && M.pipes.features.length);
+const CATS = ['action', 'minor', 'moderate', 'major'];
+const CATC = {normal: '#2e9e6b', action: '#f5c400', minor: '#f08a24', moderate: '#e0352b', major: '#a23cc8', record: '#5b1d7a', channel: '#5aa6d8'};
+const CATRGB = Object.fromEntries(Object.entries(CATC).map(([k, h]) => [k, [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))]));
+const CATNAME = {action: 'Action', minor: 'Minor', moderate: 'Moderate', major: 'Major'};
 
 // ------------------------------------------------------------------ helpers
-const WIN_LABEL = {'1h':'1 hr','6h':'6 hr','24h':'1 day','48h':'2 days','72h':'3 days','120h':'5 days','168h':'7 days'};
-const $ = (id) => document.getElementById(id);
-const fmtIn = (v) => (v == null || isNaN(v)) ? '–' : (v < 0.005 ? '0.00"' : v.toFixed(2) + '"');
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const fmtIn = v => (v == null || isNaN(v)) ? '–' : (v < 0.005 ? '0.00"' : v.toFixed(2) + '"');
+const ft1 = v => v == null || !isFinite(v) ? '–' : v.toFixed(1) + ' ft';
+const isPhone = () => matchMedia('(max-width:760px)').matches;
 async function getJSON(url, opts) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
   try { const r = await fetch(url, Object.assign({signal: ctl.signal}, opts || {})); if (!r.ok) throw new Error(r.status); return await r.json(); }
   finally { clearTimeout(t); }
 }
-function setUpdated(msg) { $('updated').textContent = msg; }
-
-// Atlas 14: depth for a duration key -> approximate return period (years)
+const EMPTY = {type: 'FeatureCollection', features: []};
+const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 function returnPeriod(depth, durKey) {
   if (depth == null) return null;
-  let row, j = A14.dur.indexOf(durKey); const rp = A14.rp;
-  if (j >= 0) row = A14.depth[j];
-  else if (durKey === '5-day') { const a = A14.depth[A14.dur.indexOf('4-day')], b = A14.depth[A14.dur.indexOf('7-day')], f = Math.log(5/4)/Math.log(7/4); row = a.map((v,i)=> Math.exp(Math.log(v) + f*(Math.log(b[i])-Math.log(v)))); }
-  else return null;
+  let row; const j = A14.dur.indexOf(durKey), rp = A14.rp;
+  if (j >= 0) row = A14.depth[j]; else return null;
   if (depth < row[0]) return {rp: 0, label: 'less than a 1-year storm'};
-  for (let i = 1; i < rp.length; i++) {
-    if (depth <= row[i]) {
-      const f = (Math.log(depth) - Math.log(row[i-1])) / (Math.log(row[i]) - Math.log(row[i-1]));
-      const y = Math.exp(Math.log(rp[i-1]) + f * (Math.log(rp[i]) - Math.log(rp[i-1])));
-      return {rp: y, label: 'about a ' + niceRP(y) + '-year storm'};
-    }
+  for (let i = 1; i < rp.length; i++) if (depth <= row[i]) {
+    const f = (Math.log(depth) - Math.log(row[i - 1])) / (Math.log(row[i]) - Math.log(row[i - 1]));
+    const y = Math.exp(Math.log(rp[i - 1]) + f * (Math.log(rp[i]) - Math.log(rp[i - 1])));
+    return {rp: y, label: 'about a ' + niceRP(y) + '-year storm'};
   }
-  return {rp: 1000, label: 'more than a 1000-year storm'};
+  return {rp: 1000, label: 'more than a 1,000-year storm'};
 }
-function niceRP(y) { if (y < 1.5) return '1'; const s=[1,2,5,10,25,50,100,200,500,1000]; let b=s[0]; for (const v of s) if (Math.abs(Math.log(v/y)) < Math.abs(Math.log(b/y))) b=v; return String(b); }
+function niceRP(y) { if (y < 1.5) return '1'; const s = [1, 2, 5, 10, 25, 50, 100, 200, 500, 1000]; let b = s[0]; for (const v of s) if (Math.abs(Math.log(v / y)) < Math.abs(Math.log(b / y))) b = v; return String(b); }
+function bboxOf(geom) {
+  let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+  const walk = c => { if (typeof c[0] === 'number') { x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]); } else c.forEach(walk); };
+  (geom.type === 'GeometryCollection' ? geom.geometries : [geom]).forEach(g => walk(g.coordinates)); return [[x0, y0], [x1, y1]];
+}
+const corners = b => [[b[0][1], b[1][0]], [b[1][1], b[1][0]], [b[1][1], b[0][0]], [b[0][1], b[0][0]]]; // [[s,w],[n,e]] -> image coords
 
-// ------------------------------------------------------------------ map + panes
-const map = L.map('map', {zoomControl: true, preferCanvas: false}).setView([40.17, -75.49], 13);
-map.zoomControl.setPosition('bottomright');
-[['rainPane',350],['floodPane',380],['radarPane',420],['vecPane',450],['ptPane',470]].forEach(([n,z]) => { map.createPane(n).style.zIndex = z; });
-map.getPane('radarPane').style.pointerEvents = 'none';
-map.getPane('rainPane').style.pointerEvents = 'none';
-
-const basemaps = {
-  'Light': L.layerGroup([
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'Esri, HERE, Garmin, © OpenStreetMap contributors'}),
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, pane:'shadowPane'})]),
-  'Streets': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Esri'}),
-  'Topo': L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {maxZoom:16, attribution:'USGS The National Map'}),
-  'Imagery': L.layerGroup([
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Esri, Maxar'}),
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {maxZoom:19}),
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})])
+// ------------------------------------------------------------------ map
+const rast = (tiles, o) => Object.assign({type: 'raster', tiles: [tiles], tileSize: 256}, o || {});
+const exportTiles = (url, layers) => `${url}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&dpi=96&layers=show:${layers}&f=image`;
+const style = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {
+    img: rast(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxzoom: 19, attribution: 'Imagery: Esri, Maxar, Earthstar'}),
+    imgRoads: rast(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {maxzoom: 19}),
+    imgLabels: rast(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxzoom: 19}),
+    gray: rast(ESRI + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {maxzoom: 16, attribution: 'Esri, HERE, Garmin, © OpenStreetMap contributors'}),
+    grayRef: rast(ESRI + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {maxzoom: 16}),
+    streets: rast(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxzoom: 19, attribution: 'Esri'}),
+    topo: rast('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {maxzoom: 16, attribution: 'USGS The National Map'}),
+    ofm: {type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '3D buildings: <a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap contributors'},
+    dem: {type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 14, encoding: 'terrarium', attribution: 'Terrain: Mapzen / AWS Terrain Tiles'}
+  },
+  layers: [{id: 'bg', type: 'background', paint: {'background-color': '#dfe4e8'}},
+    {id: 'b-img', type: 'raster', source: 'img'}, {id: 'b-gray', type: 'raster', source: 'gray', layout: {visibility: 'none'}},
+    {id: 'b-streets', type: 'raster', source: 'streets', layout: {visibility: 'none'}}, {id: 'b-topo', type: 'raster', source: 'topo', layout: {visibility: 'none'}}]
 };
-let curBase = 'Imagery'; basemaps[curBase].addTo(map);
+const map = new maplibregl.Map({container: 'map', style, center: SITE.center, zoom: SITE.zoom, maxPitch: 78, attributionControl: {compact: true},
+  dragRotate: true, touchPitch: true, cooperativeGestures: false});
+map.addControl(new maplibregl.NavigationControl({visualizePitch: true, showCompass: true}), 'top-right');
+map.addControl(new maplibregl.ScaleControl({unit: 'imperial', maxWidth: 90}), 'bottom-left');
+window.__map = map;
 
-// ------------------------------------------------------------------ static model layers
-const wsLayer = L.geoJSON(M.watershed, {pane:'vecPane', interactive:false, style:{color:'#0b3d91', weight:3, fill:false, dashArray:'8 5'}}).addTo(map);
-map.fitBounds(wsLayer.getBounds(), {padding:[20,20]});
-const streamLayer = L.geoJSON(M.streams, {pane:'vecPane', style:{color:'#2b7bd6', weight:1.6, opacity:.85},
-  onEachFeature:(f,l)=> f.properties.NAME && l.bindTooltip(f.properties.NAME,{sticky:true})}).addTo(map);
-const muniLayer = L.geoJSON(M.municipalities, {pane:'vecPane', style:{color:'#6a3d9a', weight:1.5, fill:false, opacity:.7},
-  onEachFeature:(f,l)=> l.bindTooltip(f.properties.name,{sticky:true})});
-const pipeLayer = L.geoJSON(M.pipes, {pane:'vecPane', style:f=>({color: f.properties.qa ? '#c2410c' : '#7c3aed', weight: Math.max(1, Math.min(4, (f.properties.dia_in||15)/14)), opacity:.8}),
-  onEachFeature:(f,l)=>{ const p=f.properties; l.bindPopup(`<div class="pp-t">Storm pipe ${esc(p.Name)}</div>${p.dia_in}" diameter · ${Math.round(p.Length)} ft<br>Inverts ${p.USElev} → ${p.DSElev} ft<div class="pp-m">Size source: ${esc(p.dia_src||'inferred')}${p.qa?'<br>QA flag: '+esc(p.qa):''}</div>`); }});
-const outfallLayer = L.geoJSON(M.outfalls, {pane:'ptPane', pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:3,color:'#7c3aed',fillColor:'#c4b5fd',fillOpacity:1,weight:1}),
-  onEachFeature:(f,l)=> l.bindTooltip('Outfall '+f.properties.Name)});
-const xingBase = L.geoJSON(M.crossings, {pane:'ptPane', pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:4,color:'#334155',fillColor:'#e2e8f0',fillOpacity:1,weight:1.5}),
-  onEachFeature:(f,l)=>{ const p=f.properties; l.bindPopup(`<div class="pp-t">${esc(p.kind)} ${esc(p.cid)}</div>${esc(p.road||'Road')} over ${esc(p.stream||'stream')}<br>${p.barrels>1?p.barrels+' × ':''}${esc(p.shape)} ${p.rise} ft${p.span?' × '+p.span+' ft':''}<div class="pp-m">Drainage area ${Math.round(p.da_ac||0)} ac · source: ${esc(p.src)}</div>`); }});
+const BASEMAPS = {Imagery: ['b-img', 'r-imgRoads', 'r-imgLabels'], Light: ['b-gray', 'r-grayRef'], Streets: ['b-streets'], Topo: ['b-topo']};
+let curBase = 'Imagery';
+function setBase(name) {
+  curBase = name;
+  Object.values(BASEMAPS).flat().forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'none'));
+  BASEMAPS[name].forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'visible'));
+  map.setPaintProperty('bldg3d', 'fill-extrusion-color', name === 'Imagery' ? '#e9e5df' : '#d7dbe0');
+}
 
-// ------------------------------------------------------------------ live weather layers
-const tile = (id, opts) => L.tileLayer(IEM + id + '/{z}/{x}/{y}.png', Object.assign({pane:'radarPane', opacity:.75, maxNativeZoom:16, attribution:'NEXRAD/MRMS via Iowa Environmental Mesonet'}, opts||{}));
-const radarNow = tile('nexrad-n0q-900913');
-const rainPast = {
-  '1h': tile('q2-n1p-900913', {pane:'rainPane', opacity:.7}),
-  '24h': tile('q2-p24h-900913', {pane:'rainPane', opacity:.7}),
-  '72h': tile('q2-p72h-900913', {pane:'rainPane', opacity:.7})
-};
-const qpfLayers = {'6h':[7], '24h':[1], '48h':[8], '72h':[9], '120h':[10], '168h':[11]};
-let qpfLayer = null, qpfWin = '6h';
-function makeQpf(win) { return L.esri.dynamicMapLayer({url: QPF, layers: qpfLayers[win], opacity: .6, pane:'rainPane', attribution:'NWS WPC'}); }
-// draw 0.2% first so the 1% and floodway sit on top
-if (window.FEMA_ZONES) window.FEMA_ZONES.features.sort((a,b)=> (a.properties.zone==='0.2% (500-yr)'?0:a.properties.zone==='Floodway'?2:1) - (b.properties.zone==='0.2% (500-yr)'?0:b.properties.zone==='Floodway'?2:1));
-const FEMA_STY = {'Floodway':{color:'#08306b',fillColor:'#08306b',fillOpacity:.40}, '1% (100-yr) Zone AE':{color:'#2171b5',fillColor:'#4292c6',fillOpacity:.30},
-  '1% (100-yr) Zone A':{color:'#2171b5',fillColor:'#6baed6',fillOpacity:.30}, '0.2% (500-yr)':{color:'#9ecae1',fillColor:'#c6dbef',fillOpacity:.35}};
-const nfhl = L.geoJSON(window.FEMA_ZONES || null, {pane:'floodPane', attribution:'FEMA NFHL (effective)',
-  style:f=>Object.assign({weight:.8, opacity:.8}, FEMA_STY[f.properties.zone]||{}),
-  onEachFeature:(f,l)=> l.bindTooltip('FEMA ' + f.properties.zone, {sticky:true})});
+// ------------------------------------------------------------------ layer stack (added once the style is ready)
+const pts = (fc) => ({type: 'geojson', data: fc || EMPTY});
+function addLayers() {
+  const S = (id, src) => map.addSource(id, src);
+  S('fema', rast(exportTiles(NFHL, 28), {tileSize: 512, attribution: 'FEMA NFHL'}));
+  S('past1h', rast(IEM + 'q2-n1p-900913/{z}/{x}/{y}.png')); S('past24h', rast(IEM + 'q2-p24h-900913/{z}/{x}/{y}.png')); S('past72h', rast(IEM + 'q2-p72h-900913/{z}/{x}/{y}.png'));
+  S('qpf', rast(exportTiles(QPF, 7), {tileSize: 512, attribution: 'NWS WPC'}));
+  S('flood', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  S('floodR', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  S('fcat', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  S('wshed', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  S('wshed2', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
+  S('ws', pts(M.watershed)); S('streams', pts(M.streams)); S('munis', pts(M.municipalities)); S('models', pts(M.models)); S('allx', pts(M.crossings)); S('pipes', pts(M.pipes)); S('outfalls', pts(M.outfalls));
+  S('alerts', pts()); S('roads', pts()); S('xings', pts()); S('bpts', pts()); S('bfp', pts()); S('gauges', pts()); S('twp', pts()); S('hwm', pts()); S('usgsIda', pts()); S('reach', pts());
+  RADAR.forEach((f, i) => S('radar' + i, rast(IEM + f + '/{z}/{x}/{y}.png', {attribution: 'NEXRAD via Iowa Environmental Mesonet'})));
+  const L = (o, before) => map.addLayer(o, before);
+  const hidden = {visibility: 'none'};
+  L({id: 'fema', type: 'raster', source: 'fema', layout: hidden, paint: {'raster-opacity': .5}});
+  ['past1h', 'past24h', 'past72h'].forEach(k => L({id: k, type: 'raster', source: k, layout: hidden, paint: {'raster-opacity': .7}}));
+  L({id: 'qpf', type: 'raster', source: 'qpf', layout: hidden, paint: {'raster-opacity': .62}});
+  L({id: 'flood', type: 'raster', source: 'flood', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
+  L({id: 'floodR', type: 'raster', source: 'floodR', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}});
+  L({id: 'wshed2', type: 'raster', source: 'wshed2', maxzoom: 12.5, layout: hidden, paint: {'raster-opacity': .9, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
+  L({id: 'wshed', type: 'raster', source: 'wshed', minzoom: 12.5, layout: hidden, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
+  L({id: 'fcat', type: 'raster', source: 'fcat', layout: hidden, paint: {'raster-opacity': .82, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
+  L({id: 'r-imgRoads', type: 'raster', source: 'imgRoads', paint: {'raster-opacity': .9}});
+  L({id: 'r-imgLabels', type: 'raster', source: 'imgLabels'});
+  L({id: 'r-grayRef', type: 'raster', source: 'grayRef', layout: hidden});
+  L({id: 'models', type: 'line', source: 'models', layout: hidden, paint: {'line-color': '#f0e6a0', 'line-width': 1.5, 'line-dasharray': [3, 2]}});
+  L({id: 'ws', type: 'line', source: 'ws', paint: {'line-color': '#ffffff', 'line-width': 2.2, 'line-opacity': .85, 'line-dasharray': [4, 2]}});
+  L({id: 'streams', type: 'line', source: 'streams', layout: hidden, paint: {'line-color': '#4aa3df', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, .6, 14, 2]}});
+  L({id: 'munis', type: 'line', source: 'munis', layout: hidden, paint: {'line-color': '#c4a7e7', 'line-width': 1.4}});
+  L({id: 'reach', type: 'line', source: 'reach', layout: hidden, paint: {'line-color': '#ffffff', 'line-width': 2, 'line-opacity': .7, 'line-dasharray': [1, 1.5]}});
+  L({id: 'alerts-f', type: 'fill', source: 'alerts', paint: {'fill-color': ['case', ['in', 'Warning', ['get', 'event']], '#e0352b', '#f5c400'], 'fill-opacity': .1}});
+  L({id: 'alerts-l', type: 'line', source: 'alerts', paint: {'line-color': ['case', ['in', 'Warning', ['get', 'event']], '#e0352b', '#d8a800'], 'line-width': 2}});
+  L({id: 'usgsIda', type: 'line', source: 'usgsIda', layout: hidden, paint: {'line-color': '#ff8a65', 'line-width': 2, 'line-dasharray': [3, 2]}});
+  L({id: 'bldg3d', type: 'fill-extrusion', source: 'ofm', 'source-layer': 'building', minzoom: 13, layout: hidden,
+    paint: {'fill-extrusion-color': '#e9e5df', 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': .88}});
+  const dcol = ['step', ['get', 'max_ft'], '#fbbf24', 3, '#f97316', 5, '#dc2626'];
+  L({id: 'bfp', type: 'fill', source: 'bfp', minzoom: 14, paint: {'fill-color': dcol, 'fill-opacity': .85, 'fill-outline-color': '#7f1d1d'}});
+  L({id: 'bfp3d', type: 'fill-extrusion', source: 'bfp', minzoom: 13, layout: hidden, paint: {'fill-extrusion-color': dcol, 'fill-extrusion-height': 9.5, 'fill-extrusion-opacity': .95}});
+  L({id: 'bpts', type: 'circle', source: 'bpts', maxzoom: 14, paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.2, 13, 4.5], 'circle-color': dcol, 'circle-stroke-color': '#7f1d1d', 'circle-stroke-width': .8}});
+  L({id: 'bpts2', type: 'circle', source: 'bpts', minzoom: 14, filter: ['!', ['has', 'fp']], paint: {'circle-radius': 6, 'circle-color': dcol, 'circle-stroke-color': '#7f1d1d', 'circle-stroke-width': 1}});
+  L({id: 'roads-case', type: 'line', source: 'roads', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#1b1b1b', 'line-opacity': .55, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 16, 10]}});
+  L({id: 'roads', type: 'line', source: 'roads', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': ['case', ['>=', ['get', 'max_ft'], 2], '#e0352b', '#f08a24'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 16, 7]}});
+  L({id: 'pipes', type: 'line', source: 'pipes', layout: hidden, minzoom: 12, paint: {'line-color': ['case', ['has', 'qa'], '#fb923c', '#c4b5fd'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 17, 3.5]}});
+  L({id: 'outfalls', type: 'circle', source: 'outfalls', layout: hidden, minzoom: 12, paint: {'circle-radius': 3.5, 'circle-color': '#ede9fe', 'circle-stroke-color': '#6d28d9', 'circle-stroke-width': 1.4}});
+  L({id: 'allx', type: 'circle', source: 'allx', layout: hidden, minzoom: 11, paint: {'circle-radius': 3.5, 'circle-color': '#e2e8f0', 'circle-stroke-color': '#334155', 'circle-stroke-width': 1.2}});
+  L({id: 'xings', type: 'circle', source: 'xings', paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.2, 12, 4, 15, 8], 'circle-color': ['case', ['>', ['get', 'overtop_ft'], 1], '#e0352b', '#f08a24'], 'circle-stroke-color': '#111', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, .6, 13, 1.6]}});
+  L({id: 'hwm', type: 'circle', source: 'hwm', layout: hidden, paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['get', 'photo'], 4.5, 3], 15, ['case', ['get', 'photo'], 9, 6]],
+    'circle-color': ['case', ['get', 'photo'], '#ff7043', '#ffccbc'], 'circle-stroke-color': '#4e1a0b', 'circle-stroke-width': 1.5}});
+  RADAR.forEach((f, i) => L({id: 'radar' + i, type: 'raster', source: 'radar' + i, layout: hidden, paint: {'raster-opacity': .75, 'raster-fade-duration': 0}}));
+  L({id: 'gauges', type: 'circle', source: 'gauges', paint: {'circle-radius': ['case', ['get', 'nws'], 8, 5.5], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}});
+  L({id: 'gauges-l', type: 'symbol', source: 'gauges', filter: ['get', 'nws'], minzoom: 10.5,
+    layout: {'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-optional': true},
+    paint: {'text-color': '#13263a', 'text-halo-color': '#fff', 'text-halo-width': 1.6}});
+  L({id: 'twp', type: 'circle', source: 'twp', paint: {'circle-radius': 7.5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5}});
+  L({id: 'twp-l', type: 'symbol', source: 'twp', minzoom: 11, layout: {'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-optional': true}, paint: {'text-color': '#13263a', 'text-halo-color': '#fff', 'text-halo-width': 1.6}});
+}
 
-// radar loop: 50 min back to now in 5-minute frames
-const loopOffsets = [50,45,40,35,30,25,20,15,10,5,0];
-const loopFrames = loopOffsets.map(m => tile(m ? 'nexrad-n0q-900913-m' + String(m).padStart(2,'0') + 'm' : 'nexrad-n0q-900913', {opacity:0}));
-let loopTimer = null, loopIdx = 10, loopOn = false;
-function showFrame(i) {
-  loopFrames.forEach((l,k)=> l.setOpacity(k===i ? .75 : 0));
-  loopIdx = i; $('loopSlider').value = i;
-  $('loopLabel').textContent = loopOffsets[i] ? loopOffsets[i] + ' min ago' : 'now';
+// ------------------------------------------------------------------ 3D
+let is3d = false;
+function set3d(on) {
+  is3d = on; $('btn3d').setAttribute('aria-pressed', on); $('btn3d').textContent = on ? '2D' : '3D';
+  $('btn3d').title = on ? 'Flat map' : 'Tilt the map and show 3D buildings';
+  vis('bldg3d', on); applyVis();
+  if (on) {
+    map.setTerrain({source: 'dem', exaggeration: 1.4});
+    map.easeTo({pitch: 60, bearing: map.getBearing() || -18, zoom: Math.max(map.getZoom(), 14.2), duration: 1100});
+  } else {
+    map.setTerrain(null); map.easeTo({pitch: 0, bearing: 0, duration: 700});
+  }
 }
-function startLoop() {
-  if (!loopOn) { loopFrames.forEach(l=>l.addTo(map)); loopOn = true; }
-  $('loopBar').classList.remove('hidden');
-  clearInterval(loopTimer); $('loopPlay').textContent = '❚❚';
-  loopTimer = setInterval(()=> showFrame((loopIdx+1) % loopFrames.length), 650);
-}
-function stopLoop(remove) {
-  clearInterval(loopTimer); loopTimer = null; $('loopPlay').textContent = '▶';
-  if (remove) { loopFrames.forEach(l=>map.removeLayer(l)); loopOn = false; $('loopBar').classList.add('hidden'); }
-}
+$('btn3d').onclick = () => set3d(!is3d);
+
+// ------------------------------------------------------------------ radar loop
+const LOOP = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0];
+const RADAR = LOOP.map(m => m ? 'nexrad-n0q-900913-m' + String(m).padStart(2, '0') + 'm' : 'nexrad-n0q-900913');
+let loopTimer = null, loopIdx = 10;
+function showFrame(i) { RADAR.forEach((f, k) => map.setLayoutProperty('radar' + k, 'visibility', k === i ? 'visible' : 'none')); loopIdx = i; $('loopSlider').value = i; $('loopLabel').textContent = LOOP[i] ? LOOP[i] + ' min ago' : 'now'; }
+function startLoop() { $('loopBar').hidden = false; clearInterval(loopTimer); $('loopPlay').textContent = '❚❚'; $('loopPlay').setAttribute('aria-label', 'Pause radar loop'); loopTimer = setInterval(() => showFrame((loopIdx + 1) % RADAR.length), 650); }
+function stopLoop(hide) { clearInterval(loopTimer); loopTimer = null; $('loopPlay').textContent = '▶'; $('loopPlay').setAttribute('aria-label', 'Play radar loop'); if (hide) { $('loopBar').hidden = true; RADAR.forEach((f, k) => map.setLayoutProperty('radar' + k, 'visibility', 'none')); } }
 $('loopPlay').onclick = () => loopTimer ? stopLoop(false) : startLoop();
-$('loopSlider').oninput = (e) => { stopLoop(false); showFrame(+e.target.value); };
+$('loopSlider').oninput = e => { stopLoop(false); showFrame(+e.target.value); };
 
-// ------------------------------------------------------------------ scenario (flood) layers
-let scen = null;                 // merged view of the river + local scenarios (lists, KPIs, exports)
-let scenR = null, scenL = null, valsR = null, valsL = null;
-let floodImg = null, floodVals = null;
-const floodLayer = L.layerGroup();
-const roadLayer = L.layerGroup(), xingLayer = L.layerGroup(), bldgLayer = L.layerGroup();
-let floodOpacity = .8;
-
-function depthClass(d) { return d >= 2 ? ['b-hi','Impassable'] : d >= 1 ? ['b-md','Hazardous'] : ['b-lo','Shallow']; }
-function roadStyle(f){ const d=f.properties.max_ft; return {color: d>=2?'#d7191c':'#f28e2b', weight: d>=2?6:5, opacity:.95, lineCap:'round'}; }
-
-function loadScenarioScript(id) {
-  return new Promise((res, rej) => {
-    if (window.SCENARIO_DATA && window.SCENARIO_DATA[id]) return res(window.SCENARIO_DATA[id]);
-    const s = document.createElement('script'); s.src = 'data/scenarios/' + id + '.js';
-    s.onload = () => res(window.SCENARIO_DATA[id]); s.onerror = () => rej(new Error('missing ' + id));
-    document.head.appendChild(s);
-  });
-}
-// ---- view: "critical" (default) shows only the spots that need action; "all" shows everything
-const VIEWS = {
-  critical: {road:2.0, roadLen:150, mainRoad:1.0, xing:1.0, bldg:3.0, depth:1.0, label:'Critical only'},
-  all:      {road:1.0, roadLen:50,  mainRoad:1.0, xing:0.5, bldg:1.5, depth:0.5, label:'Everything'}
-};
-let view = 'critical';
-const TH = () => VIEWS[view];
-const roadOK = (p) => (p.max_ft >= TH().road && p.len_ft >= TH().roadLen) || ((p.evac || p.major) && p.max_ft >= TH().mainRoad && p.len_ft >= 50);
-const xingOK = (p) => p.overtop_ft >= TH().xing && p.overtop_ft > 0 && !!(p.road && String(p.road).trim()); // only crossings under a mapped road
-const bldgOK = (p) => p.max_ft >= TH().bldg;
-const FLOOD_BINS = [[0.25,[173,216,240,150]],[0.5,[116,180,230,175]],[1,[49,130,206,195]],[2,[20,90,180,210]],[3,[8,48,140,225]],[5,[60,10,110,235]]];
-
-// recolor the depth grid in the browser so the shaded threshold follows the view
-function floodImageURL(sc, vals, mask) {   // mask: grid whose wet pixels hide this layer (river wins)
-  if (!vals) return sc.depth_png;
-  const c = document.createElement('canvas'); c.width = vals.w; c.height = vals.h;
-  const x = c.getContext('2d'), img = x.createImageData(c.width, c.height), d = vals.d, o = img.data, thr = TH().depth;
-  for (let i = 0; i < d.length; i += 4) {
-    const v = d[i]; if (v >= 250) continue; const ft = v * sc.value_scale; if (ft < thr) continue;
-    if (mask && mask.d[i] < 250 && mask.d[i] * sc.value_scale >= thr) continue;
-    let col = null; for (const [b, cc] of FLOOD_BINS) if (ft >= b) col = cc;
-    if (col) { o[i]=col[0]; o[i+1]=col[1]; o[i+2]=col[2]; o[i+3]=col[3]; }
-  }
-  x.putImageData(img, 0, 0); return c.toDataURL();
-}
-function drawScenario() {
-  [floodLayer, roadLayer, xingLayer, bldgLayer].forEach(g=>g.clearLayers());
-  if (!scen) { updateKPIs(); renderList(); renderLegend(); return; }
-  // local storm underneath, river flood on top
-  if (scenL) floodLayer.addLayer(L.imageOverlay(floodImageURL(scenL, valsL, (valsR && valsL && valsR.w===valsL.w && valsR.h===valsL.h) ? valsR : null), scenL.bounds, {pane:'floodPane', opacity: floodOpacity, interactive:false}));
-  if (scenR) floodLayer.addLayer(floodImg = L.imageOverlay(floodImageURL(scenR, valsR), scenR.bounds, {pane:'floodPane', opacity: floodOpacity, interactive:false}));
-  L.geoJSON(scen.roads, {pane:'vecPane', filter:f=>roadOK(f.properties), style: roadStyle, onEachFeature:(f,l)=>{ const p=f.properties, c=depthClass(p.max_ft);
-    l.bindPopup(`<div class="pp-t">${esc(p.name)}${p.evac?'<span class="evac">EVAC ROUTE</span>':''}${p.major?'<span class="evac" style="color:#9fd3ff;border-color:#2f5d80">MAJOR ROAD</span>':''}</div><div class="pp-big">${p.max_ft.toFixed(1)} ft</div>${c[1]} · about ${p.len_ft} ft of road under water<div class="pp-m">Owner: ${esc(p.owner||'n/a')}</div>`); }}).addTo(roadLayer);
-  L.geoJSON(scen.crossings, {pane:'ptPane', filter:f=> xingOK(f.properties),
-    pointToLayer:(f,ll)=>{ const o=f.properties.overtop_ft; return L.circleMarker(ll,{radius:o>0?8:5, weight:2, color:'#111', fillColor:o>1?'#d7191c':o>0?'#f28e2b':'#ffd84d', fillOpacity:1}); },
-    onEachFeature:(f,l)=>{ const p=f.properties; l.bindPopup(`<div class="pp-t">${esc(p.kind)} ${esc(p.id)} · ${esc(p.road||'road')}</div>${p.overtop_ft>0?`<div class="pp-big">${p.overtop_ft.toFixed(1)} ft over road</div>`:`<div>Water ${(-p.overtop_ft).toFixed(1)} ft below road</div>`}<div class="pp-m">${esc(p.stream)} · peak water ${p.wse} ft · road ${p.crest} ft (NAVD88)</div>`); }}).addTo(xingLayer);
-  L.geoJSON(scen.buildings, {pane:'ptPane', filter:f=>bldgOK(f.properties), pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:view==='critical'?5:3.5,color:'#7f1d1d',weight:1,fillColor:'#fb7185',fillOpacity:.95}),
-    onEachFeature:(f,l)=> l.bindPopup(`<div class="pp-t">Building</div>Up to <b>${f.properties.max_ft.toFixed(1)} ft</b> of water next to it<div class="pp-m">Parcel UPI ${esc(f.properties.upi||'n/a')}</div>`)}).addTo(bldgLayer);
-  updateKPIs(); renderList(); renderLegend();
-}
-function decodeVals(sc) {
-  // read raw pixel values: no colour management (Safari/iOS otherwise shifts 255 'no water' to 254 = 25 ft)
-  const read = (src) => { const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; const x=c.getContext('2d', {colorSpace:'srgb', willReadFrequently:true}); x.imageSmoothingEnabled=false; x.drawImage(src,0,0); return {w:src.width,h:src.height,d:x.getImageData(0,0,src.width,src.height).data}; };
-  return fetch(sc.value_png).then(r=>r.blob()).then(b=>createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'})).then(read)
-    .catch(() => new Promise(res => { const im = new Image(); im.onload = () => res(read(im)); im.onerror = ()=>res(null); im.src = sc.value_png; }));
-}
-function maxVals(a, b) {             // per-pixel max depth of two grids on the same raster
-  if (!a || !b || a.w !== b.w || a.h !== b.h) return a || b;
-  const d = new Uint8ClampedArray(a.d.length);
-  for (let i = 0; i < d.length; i += 4) { const u = a.d[i], v = b.d[i]; d[i] = u >= 250 ? v : v >= 250 ? u : Math.max(u, v); }
-  return {w:a.w, h:a.h, d};
-}
-function mergeScen(r, l) {
-  if (!r || !l) return r || l;
-  const byKey = (fa, fb, key, val) => { const m = new Map(); [...fa, ...fb].forEach(f=>{ const k = key(f), o = m.get(k); if (!o || val(f) > val(o)) m.set(k, f); }); return [...m.values()]; };
-  return {meta:{id: r.meta.id + '+' + l.meta.id, name: `${r.meta.name} + ${l.meta.name}`, combined:true}, value_scale: r.value_scale,
-    stats:{run_complete: r.stats.run_complete && l.stats.run_complete}, bounds: r.bounds,
-    roads:{type:'FeatureCollection', features:[...r.roads.features, ...l.roads.features]},
-    crossings:{type:'FeatureCollection', features: byKey(r.crossings.features, l.crossings.features, f=>f.properties.id, f=>f.properties.overtop_ft)},
-    buildings:{type:'FeatureCollection', features: byKey(r.buildings.features, l.buildings.features, f=>f.properties.upi, f=>f.properties.max_ft)},
-    extent:{type:'FeatureCollection', features:[...r.extent.features, ...l.extent.features]}};
-}
-async function setScenario(idR, idL) {
-  const ok = id => { const m = CAT.find(c=>c.id===id); return m && m.available; };
-  scenR = ok(idR) ? await loadScenarioScript(idR) : null;
-  scenL = ok(idL) ? await loadScenarioScript(idL) : null;
-  valsR = scenR ? await decodeVals(scenR) : null; valsL = scenL ? await decodeVals(scenL) : null;
-  scen = mergeScen(scenR, scenL); floodVals = maxVals(valsR, valsL);
-  drawScenario();
-}
-function setView(v) {
-  view = v;
-  document.querySelectorAll('#viewSeg button').forEach(b=> b.classList.toggle('on', b.dataset.view === v));
-  $('viewNote').textContent = v === 'critical'
-    ? 'Showing only roads with 2 ft+ of water over 150 ft+ (main roads: 1 ft+ over 50 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, and flooding 1 ft+ deep.'
-    : 'Showing roads with 1 ft+ of water over 50 ft+, crossings with ½ ft+ over the road, buildings with 1½ ft+ alongside, and flooding ½ ft+ deep.';
-  drawScenario();
-}
-function valsAt(v, sc, latlng) {
-  const b = sc.bounds, p = L.CRS.EPSG3857.project(latlng), sw = L.CRS.EPSG3857.project(L.latLng(b[0])), ne = L.CRS.EPSG3857.project(L.latLng(b[1]));
-  const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (ne.y - p.y) / (ne.y - sw.y);
-  if (fx<0||fx>=1||fy<0||fy>=1) return null;
-  const x = v.d[(Math.floor(fy*v.h)*v.w + Math.floor(fx*v.w))*4]; return x >= 250 ? 0 : x * sc.value_scale;
-}
-function depthAt(latlng) {
-  if (!floodVals || !scen) return null;
-  const b = scen.bounds, p = L.CRS.EPSG3857.project(latlng), sw = L.CRS.EPSG3857.project(L.latLng(b[0])), ne = L.CRS.EPSG3857.project(L.latLng(b[1]));
-  const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (ne.y - p.y) / (ne.y - sw.y);
-  if (fx<0||fx>=1||fy<0||fy>=1) return null;
-  const i = (Math.floor(fy*floodVals.h)*floodVals.w + Math.floor(fx*floodVals.w))*4, v = floodVals.d[i];
-  return v >= 250 ? 0 : v * scen.value_scale;
-}
-map.on('click', (e) => {
-  if (!scen || !map.hasLayer(floodLayer)) return;
-  const d = depthAt(e.latlng); if (d == null) return;
-  const part = (sc, v) => { if (!sc || !v) return ''; const f = valsAt(v, sc, e.latlng); return f==null ? '' : `<div class="pp-m">${sc===scenR?'River':'Local storm'}: ${f.toFixed(1)} ft</div>`; };
-  const both = scenR && scenL ? part(scenR, valsR) + part(scenL, valsL) : '';
-  const txt = d < .25 ? 'Little or no standing water expected here.' : d < .5 ? 'Shallow water. Passable with care.' : d < 1 ? 'Hazardous: can stall cars and sweep a person off their feet when moving.' : 'Dangerous: do not enter. Can float vehicles.';
-  L.popup().setLatLng(e.latlng).setContent(`<div class="pp-m">${esc(scen.meta.name)}</div><div class="pp-big">${d.toFixed(1)} ft</div>${both}${txt}`).openOn(map);
-});
-
-// ------------------------------------------------------------------ layer panel
+// ------------------------------------------------------------------ layers panel
+const WIN = {'1h': '1 hr', '24h': '1 day', '72h': '3 days', '6h': '6 hr', '48h': '2 days', '120h': '5 days', '168h': '7 days'};
+const QPFL = {'6h': 7, '24h': 1, '48h': 8, '72h': 9, '120h': 10, '168h': 11};
+const vis = (ids, on) => [].concat(ids).forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
 const LAYERS = [
-  {group:'Live weather'},
-  {id:'radar', name:'Radar (now)', sw:'linear-gradient(90deg,#04e9e7,#02fd02,#fdf802,#fd0000)', add:()=>radarNow.addTo(map), rm:()=>map.removeLayer(radarNow)},
-  {id:'loop', name:'Radar loop (last 50 min)', sw:'linear-gradient(90deg,#02fd02,#fd9500,#fd0000)', add:()=>{ if (state.radar) toggle('radar', false); startLoop(); }, rm:()=>stopLoop(true)},
-  {id:'past', name:'Rain that has fallen', sw:'linear-gradient(90deg,#9ee39e,#2a9df4,#c20f0f)', choices:['1h','24h','72h'], val:'24h',
-    add:(v)=>rainPast[v].addTo(map), rm:()=>Object.values(rainPast).forEach(l=>map.removeLayer(l))},
-  {id:'qpf', name:'Forecast rain (NWS)', sw:'linear-gradient(90deg,#7cfc00,#1e90ff,#8a2be2)', choices:['6h','24h','48h','72h','120h','168h'], val:'6h',
-    add:(v)=>{ qpfWin=v; qpfLayer=makeQpf(v).addTo(map); }, rm:()=>{ if(qpfLayer){ map.removeLayer(qpfLayer); qpfLayer=null; } }},
-  {id:'alerts', name:'NWS warning areas', sw:'#e0393e', on:true, add:()=>alertLayer.addTo(map), rm:()=>map.removeLayer(alertLayer)},
-  {group:'Flood model'},
-  {id:'flood', name:'Flood depth', sw:'linear-gradient(90deg,#add8f0,#3182ce,#08308c,#3c0a6e)', on:true, opacity:true, add:()=>floodLayer.addTo(map), rm:()=>map.removeLayer(floodLayer)},
-  {id:'roads', name:'Flooded roads', sw:'#d7191c', add:()=>roadLayer.addTo(map), rm:()=>map.removeLayer(roadLayer)},
-  {id:'xings', name:'Culverts & bridges at risk', sw:'#f28e2b', add:()=>xingLayer.addTo(map), rm:()=>map.removeLayer(xingLayer)},
-  {id:'bldg', name:'Buildings with water nearby', sw:'#fb7185', add:()=>bldgLayer.addTo(map), rm:()=>map.removeLayer(bldgLayer)},
-  {group:'Infrastructure'},
-  {id:'allx', name:'All road crossings', sw:'#e2e8f0', add:()=>xingBase.addTo(map), rm:()=>map.removeLayer(xingBase)},
-  {id:'pipes', name:'Storm sewers', sw:'#7c3aed', add:()=>pipeLayer.addTo(map), rm:()=>map.removeLayer(pipeLayer)},
-  {id:'outf', name:'Storm outfalls', sw:'#c4b5fd', add:()=>outfallLayer.addTo(map), rm:()=>map.removeLayer(outfallLayer)},
-  {id:'gauges', name:'Stream gauges (live)', sw:'#10b981', on:true, add:()=>gaugeLayer.addTo(map), rm:()=>map.removeLayer(gaugeLayer)},
-  {group:'Reference'},
-  {id:'fema', name:'FEMA flood zones', sw:'rgba(0,120,255,.45)', on:true, add:()=>nfhl.addTo(map), rm:()=>map.removeLayer(nfhl)},
-  {id:'ws', name:'Watershed boundary', sw:'#0b3d91', on:true, add:()=>wsLayer.addTo(map), rm:()=>map.removeLayer(wsLayer)},
-  {id:'streams', name:'Streams', sw:'#2b7bd6', on:true, add:()=>streamLayer.addTo(map), rm:()=>map.removeLayer(streamLayer)},
-  {id:'muni', name:'Municipal boundaries', sw:'#6a3d9a', add:()=>muniLayer.addTo(map), rm:()=>map.removeLayer(muniLayer)},
+  {group: 'Live weather'},
+  {id: 'radar', name: 'Radar now', sw: 'linear-gradient(90deg,#04e9e7,#02fd02,#fdf802,#fd0000)', add: () => { if (state.loop) toggle('loop', false); vis('radar10', true); }, rm: () => { if (!state.loop) vis('radar10', false); }},
+  {id: 'loop', name: 'Radar loop, last 50 min', sw: 'linear-gradient(90deg,#02fd02,#fd9500,#fd0000)', add: () => { if (state.radar) toggle('radar', false); startLoop(); }, rm: () => stopLoop(true)},
+  {id: 'past', name: 'Rain that has fallen', sw: 'linear-gradient(90deg,#9ee39e,#2a9df4,#c20f0f)', choices: ['1h', '24h', '72h'], val: '24h',
+    add: v => vis('past' + v, true), rm: () => vis(['past1h', 'past24h', 'past72h'], false)},
+  {id: 'qpf', name: 'Forecast rain (NWS)', sw: 'linear-gradient(90deg,#7cfc00,#1e90ff,#8a2be2)', choices: ['6h', '24h', '48h', '72h', '120h', '168h'], val: '6h',
+    add: v => { map.getSource('qpf').setTiles([exportTiles(QPF, QPFL[v])]); vis('qpf', true); }, rm: () => vis('qpf', false)},
+  {id: 'alerts', name: 'NWS warning areas', sw: '#e0352b', on: true, add: () => vis(['alerts-f', 'alerts-l'], true), rm: () => vis(['alerts-f', 'alerts-l'], false)},
+  {group: 'Flood model'},
+  {id: 'flood', name: 'Flood depth', sw: 'linear-gradient(90deg,#add8f0,#3182ce,#08308c,#3c0a6e)', on: true, opacity: 'flood', add: applyVis, rm: applyVis},
+  {id: 'roads', name: 'Flooded roads', sw: '#e0352b', on: true, add: applyVis, rm: applyVis},
+  {id: 'xings', name: 'Culverts and bridges over-topped', sw: '#f08a24', add: applyVis, rm: applyVis},
+  {id: 'bldg', name: 'Buildings with water alongside', sw: '#f97316', add: applyVis, rm: applyVis},
+  {id: 'fcat', name: 'NWS flood-stage map (River gauges tab)', sw: 'linear-gradient(90deg,#f5c400,#f08a24,#e0352b,#a23cc8)', on: true, opacity: 'fcat', add: applyVis, rm: applyVis},
+  {group: 'Gauges and reference'},
+  {id: 'gauges', name: 'Stream gauges (live)', sw: '#2e9e6b', on: true, add: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], true), rm: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], false)},
+  {id: 'fema', name: 'FEMA flood zones', sw: 'rgba(0,120,255,.45)', add: () => vis('fema', true), rm: () => vis('fema', false)},
+  ...(HAS_PIPES ? [{id: 'pipes', name: 'Storm sewers (modeled)', sw: '#c4b5fd', add: () => vis('pipes', true), rm: () => vis('pipes', false)}, {id: 'outfalls', name: 'Storm sewer outfalls', sw: '#6d28d9', add: () => vis('outfalls', true), rm: () => vis('outfalls', false)}] : []),
+  {id: 'allx', name: 'All modeled road crossings', sw: '#e2e8f0', add: () => vis('allx', true), rm: () => vis('allx', false)},
+  {id: 'streams', name: 'Streams', sw: '#4aa3df', add: () => vis('streams', true), rm: () => vis('streams', false)},
+  {id: 'ws', name: 'Watershed boundary', sw: '#ffffff', on: true, add: () => vis('ws', true), rm: () => vis('ws', false)},
+  {id: 'models', name: 'Model areas', sw: '#e0d68a', add: () => vis('models', true), rm: () => vis('models', false)},
+  {id: 'munis', name: 'Municipal boundaries', sw: '#c4a7e7', add: () => vis('munis', true), rm: () => vis('munis', false)}
 ];
 const state = {};
-const alertLayer = L.geoJSON(null, {pane:'vecPane', style:f=>({color: /warning/i.test(f.properties.event)?'#e0393e':'#d8b100', weight:2, fillOpacity:.08}),
-  onEachFeature:(f,l)=> l.bindPopup(`<div class="pp-t">${esc(f.properties.event)}</div><div class="pp-m">${esc(f.properties.headline||'')}</div>`)});
-const gaugeLayer = L.layerGroup(); const gaugeMarkers = {};
-
+if (SITE.atlas) LAYERS.splice(LAYERS.findIndex(d => d.group === 'Gauges and reference'), 0, {group: 'Hurricane Ida, 2021'}, {id: 'hwm', name: 'USGS high-water marks and photos', sw: '#ff7043', add: () => { loadHwm(); vis('hwm', true); }, rm: () => vis('hwm', false)}, {id: 'usgsIda', name: 'USGS mapped Ida flooding', sw: '#ff8a65', add: () => { loadHwm(); vis('usgsIda', true); }, rm: () => vis('usgsIda', false)});
+// the scenario layers follow the tab: Conditions shows them only when NWS forecasts a real storm, River gauges shows the flood-stage map
+let liveStorm = false;
+function allowed(id) { if (id === 'fcat') return tab === 'gauges' && !!curGauge; if (id === 'wshed') return tab === 'gauges' && !curGauge; if (tab === 'gauges') return false; if (tab === 'now') return liveStorm; return true; }
+function applyVis() {
+  if (!map.getLayer('flood')) return;
+  vis(['flood', 'floodR'], !!state.flood && allowed('flood')); vis(['roads', 'roads-case'], !!state.roads && allowed('roads')); vis('xings', !!state.xings && allowed('xings'));
+  const b = !!state.bldg && allowed('bldg'); vis(['bpts', 'bpts2'], b); vis('bfp', b && !is3d); vis('bfp3d', b && is3d);
+  vis(['fcat', 'reach'], !!state.fcat && allowed('fcat')); vis(['wshed', 'wshed2'], !!state.fcat && allowed('wshed'));
+}
 function toggle(id, on) {
-  const d = LAYERS.find(x=>x.id===id); if (!d) return;
-  if (on === state[id]) return;
-  state[id] = on;
-  const cb = document.querySelector(`[data-lyr="${id}"]`); if (cb) cb.checked = on;
+  const d = LAYERS.find(x => x.id === id); if (!d || on === !!state[id]) return;
+  state[id] = on; const cb = document.querySelector(`[data-lyr="${id}"]`); if (cb) cb.checked = on;
   if (on) d.add(d.val); else d.rm();
-  if (id==='loop' && on && state.radar) toggle('radar', false);
-  if (id==='radar' && on && state.loop) toggle('loop', false);
+  document.querySelectorAll(`[data-quick="${id}"]`).forEach(b => b.classList.toggle('on', on));
   renderLegend();
 }
 function buildPanel() {
-  const body = $('layerBody'); body.innerHTML = '';
-  const bm = document.createElement('div'); bm.className='lgroup';
-  bm.innerHTML = '<div class="lgroup-t">Base map</div><div class="radio-row">' + Object.keys(basemaps).map(k=>`<button data-bm="${k}" class="${k===curBase?'on':''}">${k}</button>`).join('') + '</div>';
-  body.appendChild(bm);
-  bm.querySelectorAll('[data-bm]').forEach(b=> b.onclick = () => { map.removeLayer(basemaps[curBase]); curBase=b.dataset.bm; basemaps[curBase].addTo(map); bm.querySelectorAll('[data-bm]').forEach(x=>x.classList.toggle('on', x===b)); });
-  let grp = null;
+  const body = $('layerBody');
+  let h = `<div class="lgroup"><div class="lgroup-t">Base map</div><div class="basemaps">${Object.keys(BASEMAPS).map(k => `<button data-bm="${k}" class="${k === curBase ? 'on' : ''}">${k}</button>`).join('')}</div></div>`;
+  let open = false;
   LAYERS.forEach(d => {
-    if (d.group) { grp = document.createElement('div'); grp.className='lgroup'; grp.innerHTML = `<div class="lgroup-t">${d.group}</div>`; body.appendChild(grp); return; }
-    const row = document.createElement('label'); row.className='lyr';
-    row.innerHTML = `<input type="checkbox" data-lyr="${d.id}"><span class="sw" style="background:${d.sw}"></span><span>${d.name}</span>`;
-    grp.appendChild(row);
-    row.querySelector('input').onchange = (e)=> toggle(d.id, e.target.checked);
-    if (d.choices) {
-      const rr = document.createElement('div'); rr.className='radio-row'; rr.style.marginLeft='22px';
-      rr.innerHTML = d.choices.map(c=>`<button data-c="${c}" class="${c===d.val?'on':''}">${WIN_LABEL[c]}</button>`).join('');
-      rr.querySelectorAll('button').forEach(b=> b.onclick = (ev)=>{ ev.preventDefault(); d.val=b.dataset.c; rr.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); if (state[d.id]) { d.rm(); d.add(d.val); } else toggle(d.id,true); renderLegend(); });
-      grp.appendChild(rr);
-    }
-    if (d.opacity) {
-      const op = document.createElement('div'); op.className='op';
-      op.innerHTML = `<span>see-through</span><input type="range" min="20" max="100" value="${floodOpacity*100}">`;
-      op.querySelector('input').oninput = (e)=>{ floodOpacity = e.target.value/100; floodLayer.eachLayer(l=>l.setOpacity && l.setOpacity(floodOpacity)); };
-      grp.appendChild(op);
-    }
+    if (d.group) { h += `${open ? '</div>' : ''}<div class="lgroup"><div class="lgroup-t">${d.group}</div>`; open = true; return; }
+    h += `<label class="lyr"><input type="checkbox" data-lyr="${d.id}"><span class="sw" style="background:${d.sw}"></span><span>${d.name}</span></label>`;
+    if (d.choices) h += `<div class="radio" data-for="${d.id}">${d.choices.map(c => `<button data-c="${c}" class="${c === d.val ? 'on' : ''}">${WIN[c]}</button>`).join('')}</div>`;
+    if (d.opacity) h += `<div class="op"><span>Opacity</span><input type="range" min="20" max="100" value="85" data-op="${d.opacity}" aria-label="${d.name} opacity"></div>`;
   });
-  LAYERS.forEach(d=> { if (d.on) toggle(d.id, true); });
+  body.innerHTML = h + '</div>';
+  body.querySelectorAll('[data-bm]').forEach(b => b.onclick = () => { setBase(b.dataset.bm); body.querySelectorAll('[data-bm]').forEach(x => x.classList.toggle('on', x === b)); });
+  body.querySelectorAll('[data-lyr]').forEach(cb => cb.onchange = () => toggle(cb.dataset.lyr, cb.checked));
+  body.querySelectorAll('.radio').forEach(rr => rr.querySelectorAll('button').forEach(b => b.onclick = ev => {
+    ev.preventDefault(); const d = LAYERS.find(x => x.id === rr.dataset.for); d.val = b.dataset.c;
+    rr.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (state[d.id]) { d.rm(); d.add(d.val); } else toggle(d.id, true); renderLegend(); }));
+  body.querySelectorAll('[data-op]').forEach(r => r.oninput = () => [].concat(r.dataset.op === 'flood' ? ['flood', 'floodR'] : r.dataset.op).forEach(id => map.setPaintProperty(id, 'raster-opacity', r.value / 100)));
+  LAYERS.forEach(d => { if (d.on) toggle(d.id, true); });
 }
-$('lpToggle').onclick = () => { const h = $('layerBody').classList.toggle('hidden'); $('lpToggle').textContent = h ? '+' : '–'; };
-$('sideToggle').onclick = () => { $('side').classList.toggle('collapsed'); setTimeout(()=>map.invalidateSize(), 50); };
+function openSheet(btn, panel, open) {
+  const o = open == null ? panel.hidden : open; panel.hidden = !o; btn.setAttribute('aria-expanded', o);
+}
+$('btnLayers').onclick = () => { openSheet($('btnLayers'), $('layerPanel')); openSheet($('btnDl'), $('dlPanel'), false); };
+$('lpClose').onclick = () => openSheet($('btnLayers'), $('layerPanel'), false);
+document.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => toggle(b.dataset.quick, !state[b.dataset.quick]));
+
+// ------------------------------------------------------------------ downloads (bottom left)
+const DL = SITE.downloads;
+if (!DL) $('btnDl').parentElement.hidden = true;
+else $('dlPanel').innerHTML = `<div class="sheet-h"><span>Model downloads</span><button class="x" id="dlClose" aria-label="Close downloads">×</button></div>
+  <p class="fine" style="margin:0 14px 6px">${DL.blurb}</p>
+  <ul class="dl-list">${DL.files.map(([f, n, z]) => `<li><a href="${/^https?:/.test(f) ? f : DL.release + f}" ${/^https?:/.test(f) ? 'target="_blank" rel="noopener"' : 'download'}><span class="n">${n}</span><span class="s">${z}</span></a></li>`).join('')}</ul>
+  <div class="dl-foot">${[[DL.notes, 'Release notes'], [DL.readme, 'Model README'], [SITE.gaugeMaps, 'Flood-stage data'], [DL.license, 'License']].filter(x => x[0]).map(([u, t]) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`).join(' · ')}</div>`;
+$('btnDl').onclick = () => { openSheet($('btnDl'), $('dlPanel')); openSheet($('btnLayers'), $('layerPanel'), false); };
+if (DL) $('dlClose').onclick = () => openSheet($('btnDl'), $('dlPanel'), false);
+
+// ------------------------------------------------------------------ tabs
+let tab = 'now';
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+  ['now', 'flood', 'gauges'].forEach(k => $('pane-' + k).hidden = k !== t);
+  document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
+  applyVis(); renderLegend();
+  if (t === 'gauges' && !curGauge) { if (SITE.watershed) showWatershed(true); else if (GM && GAUGE_ORDER[0]) pickGauge(GAUGE_ORDER[0], true); else renderGaugePick(); }
+  $('scroll').scrollTop = 0;
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+// ------------------------------------------------------------------ flood scenarios
+const VIEWS = {critical: {road: 2.0, roadLen: 150, mainRoad: 1.0, xing: 1.0, bldg: 3.0, depth: 1.0}, all: {road: 1.0, roadLen: 50, mainRoad: 1.0, xing: 0.5, bldg: 1.5, depth: 0.5}};
+let view = 'critical'; const TH = () => VIEWS[view];
+const roadOK = p => (p.max_ft >= TH().road && p.len_ft >= TH().roadLen) || ((p.evac || p.major) && p.max_ft >= TH().mainRoad && p.len_ft >= 50);
+const xingOK = p => p.overtop_ft >= TH().xing && p.overtop_ft > 0 && !!(p.road && String(p.road).trim());
+const bldgOK = p => p.max_ft >= TH().bldg;
+const BINS = [[0.25, [173, 216, 240, 150]], [0.5, [116, 180, 230, 175]], [1, [49, 130, 206, 195]], [2, [20, 90, 180, 210]], [3, [8, 48, 140, 225]], [5, [60, 10, 110, 235]]];
+let scen = null, vals = null, curScen = null;                  // merged view used by lists, KPIs, clicks and exports
+let selR = null, selL = null, scR = null, scL = null, vR = null, vL = null;
+const RIVER = !!SITE.river;                                     // site has a river-flood ladder (river drawn over the local storm)
+const slotOf = c => RIVER && (c.kind === 'river' || c.kind === 'combo') ? 'R' : 'L';
+function loadScript(id) {
+  return new Promise((res, rej) => {
+    if (window.SCENARIO_DATA && window.SCENARIO_DATA[id]) return res(window.SCENARIO_DATA[id]);
+    const s = document.createElement('script'); s.src = 'data/scenarios/' + id + '.js?v=' + SITE.v;
+    s.onload = () => res(window.SCENARIO_DATA[id]); s.onerror = () => rej(new Error('missing ' + id)); document.head.appendChild(s);
+  });
+}
+// read raw pixel values without colour management (Safari otherwise shifts 255 'dry' to 254)
+function decodePNG(url) {
+  const read = src => { const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; const x = c.getContext('2d', {willReadFrequently: true}); x.imageSmoothingEnabled = false; x.drawImage(src, 0, 0); return {w: src.width, h: src.height, d: x.getImageData(0, 0, src.width, src.height).data}; };
+  return fetch(url).then(r => r.blob()).then(b => createImageBitmap(b, {colorSpaceConversion: 'none', premultiplyAlpha: 'none'})).then(read)
+    .catch(() => new Promise(res => { const im = new Image(); im.onload = () => res(read(im)); im.onerror = () => res(null); im.src = url; }));
+}
+const sameGrid = (a, b) => a && b && a.w === b.w && a.h === b.h;
+function paint(sc, v, mask) {      // mask: grid whose wet pixels hide this layer (river wins)
+  if (!sc || !v) return BLANK;
+  const c = document.createElement('canvas'); c.width = v.w; c.height = v.h;
+  const x = c.getContext('2d'), img = x.createImageData(v.w, v.h), d = v.d, o = img.data, thr = TH().depth, k = sc.value_scale;
+  for (let i = 0; i < d.length; i += 4) {
+    const q = d[i]; if (q >= 250) continue; const ft = q * k; if (ft < thr) continue;
+    if (mask && mask.d[i] < 250 && mask.d[i] * k >= thr) continue;
+    let col = null; for (const [bb, cc] of BINS) if (ft >= bb) col = cc;
+    if (col) { o[i] = col[0]; o[i + 1] = col[1]; o[i + 2] = col[2]; o[i + 3] = col[3]; }
+  }
+  x.putImageData(img, 0, 0); return c.toDataURL();
+}
+function maxVals(a, b) {
+  if (!sameGrid(a, b)) return a || b;
+  const d = new Uint8ClampedArray(a.d.length);
+  for (let i = 0; i < d.length; i += 4) { const u = a.d[i], w = b.d[i]; d[i] = u >= 250 ? w : w >= 250 ? u : Math.max(u, w); }
+  return {w: a.w, h: a.h, d};
+}
+function mergeScen(r, l) {
+  if (!r || !l) return r || l;
+  const byKey = (fa, fb, key, val) => { const m = new Map(); [...fa, ...fb].forEach(f => { const k = key(f), o = m.get(k); if (!o || val(f) > val(o)) m.set(k, f); }); return [...m.values()]; };
+  return {meta: {id: r.meta.id + '_with_' + l.meta.id, name: `${r.meta.name} with ${l.meta.name}`, combined: true}, value_scale: r.value_scale, stats: {run_complete: r.stats.run_complete && l.stats.run_complete}, bounds: r.bounds,
+    roads: {type: 'FeatureCollection', features: [...r.roads.features, ...l.roads.features]},
+    crossings: {type: 'FeatureCollection', features: byKey(r.crossings.features, l.crossings.features, f => f.properties.id, f => f.properties.overtop_ft)},
+    buildings: {type: 'FeatureCollection', features: byKey(r.buildings.features, l.buildings.features, f => f.properties.upi, f => f.properties.max_ft)},
+    extent: {type: 'FeatureCollection', features: [...r.extent.features, ...l.extent.features]}};
+}
+const NOWHERE = corners([[39.9, -75.8], [40, -75.7]]);
+function drawScenario() {
+  map.getSource('flood').updateImage(scL ? {url: paint(scL, vL, sameGrid(vR, vL) ? vR : null), coordinates: corners(scL.bounds)} : {url: BLANK, coordinates: NOWHERE});
+  map.getSource('floodR').updateImage(scR ? {url: paint(scR, vR), coordinates: corners(scR.bounds)} : {url: BLANK, coordinates: NOWHERE});
+  const f = (fc, ok) => ({type: 'FeatureCollection', features: scen ? fc.features.filter(z => ok(z.properties)) : []});
+  map.getSource('roads').setData(scen ? f(scen.roads, roadOK) : EMPTY);
+  map.getSource('xings').setData(scen ? f(scen.crossings, xingOK) : EMPTY);
+  const bs = scen ? scen.buildings.features.filter(z => bldgOK(z.properties)) : [];
+  map.getSource('bpts').setData({type: 'FeatureCollection', features: bs});
+  map.getSource('bfp').setData({type: 'FeatureCollection', features: bs.filter(z => z.properties.fp).map(z => ({type: 'Feature', properties: {max_ft: z.properties.max_ft, upi: z.properties.upi}, geometry: {type: 'Polygon', coordinates: [z.properties.fp]}}))});
+  updateKPIs(); renderList(); renderLegend();
+}
+function stormCard(c) {
+  const on = c.id === selR || c.id === selL;
+  return `<button class="storm${c.event || (c.kind === 'combo' && !RIVER) ? ' ida' : ''}${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-id="${c.id}">
+    <span class="t">${esc(c.short || c.name)}</span><span class="d">${esc(c.sub || '')}</span><span class="c">${esc(c.coverage || '')}</span></button>`;
+}
+function renderStorms() {
+  const avail = CAT.filter(c => c.available);
+  if (!RIVER) $('storms').innerHTML = avail.map(stormCard).join('');
+  else $('storms').innerHTML = `<div class="sgroup"><div class="sg-h">${esc(SITE.river.label || 'River flood')}</div><div class="sgrid">${avail.filter(c => slotOf(c) === 'R').map(stormCard).join('')}</div></div>
+    <div class="sgroup"><div class="sg-h">${esc(SITE.river.localLabel || 'Rain on the area')}</div><div class="sgrid">${avail.filter(c => slotOf(c) === 'L').map(stormCard).join('')}</div></div>`;
+  $('storms').querySelectorAll('.storm').forEach(b => b.onclick = () => {
+    $('autoMatch').checked = false; const c = CAT.find(x => x.id === b.dataset.id), slot = slotOf(c);
+    let r = selR, l = selL;
+    if (slot === 'R') r = r === c.id ? null : c.id; else l = l === c.id && RIVER ? null : c.id;
+    if (RIVER) { if (c.kind === 'combo') l = null; else if (slot === 'L' && r && (CAT.find(x => x.id === r) || {}).kind === 'combo') r = null; }
+    chooseScenarios(r, l, true);
+  });
+}
+async function chooseScenarios(r, l, manual) {
+  selR = r; selL = l; curScen = l || r; renderStorms();
+  const cs = [r, l].map(id => CAT.find(x => x.id === id)).filter(Boolean);
+  $('mapMsg').hidden = false; $('mapMsg').textContent = 'Loading ' + (cs.map(c => c.short || c.name).join(' + ') || 'flood map') + '…';
+  try { scR = r ? await loadScript(r) : null; scL = l ? await loadScript(l) : null; vR = scR ? await decodePNG(scR.value_png) : null; vL = scL ? await decodePNG(scL.value_png) : null; }
+  catch (e) { scR = scL = vR = vL = null; }
+  scen = mergeScen(scR, scL); vals = maxVals(vR, vL);
+  $('mapMsg').hidden = true;
+  if (manual) $('scenNote').innerHTML = cs.length ? `Showing ${cs.map(c => `the <b>${esc(c.name)}</b>${c.depth_in ? ` (${c.depth_in}" of rain)` : ''}`).join(' with ')}.` + (cs.length > 1 ? ' The river flood is drawn over the local storm; overlaying two runs approximates a combined event.' : '') + (cs.some(c => c.kind === 'combo') && SITE.atlas ? ' Ida high-water marks are shown for comparison.' : '') : 'No flood map selected.';
+  if (SITE.atlas && cs.some(c => c.kind === 'combo')) toggle('hwm', true);
+  drawScenario();
+}
+const chooseScenario = (id, manual) => { const c = CAT.find(x => x.id === id); return c && slotOf(c) === 'R' ? chooseScenarios(id, null, manual) : chooseScenarios(null, id, manual); };
+function riverMatch(notes) {
+  const P = SITE.river.points, q = {}; let any = false;
+  Object.entries(P).forEach(([lid, p]) => { const n = nws[lid]; if (n && n.fcPeakQ != null) { q[p.key] = n.fcPeakQ * (p.scale || 1); any = true; } });
+  if (!any) { notes.push('NWS river forecasts could not be reached.'); return null; }
+  notes.push('NWS forecast crest: ' + Object.entries(P).filter(([lid, p]) => q[p.key] != null).map(([lid, p]) => `${p.short} about ${Math.round(q[p.key] / 100) / 10}k cfs`).join(', ') + '.');
+  const bank = SITE.river.bankfull || {};
+  if (Object.keys(bank).every(k => (q[k] || 0) < bank[k])) { notes.push('Rivers are forecast to stay within their banks.'); return null; }
+  const ladder = CAT.filter(c => c.kind === 'river' && c.available && !c.event).sort((a, b) => a[Object.keys(bank)[0]] - b[Object.keys(bank)[0]]);
+  const pick = ladder.find(c => Object.keys(bank).every(k => (c[k] || 0) >= (q[k] || 0))) || ladder[ladder.length - 1];
+  if (pick) notes.push(`River layer: <b>${esc(pick.name)}</b>, the closest modeled level at or above the forecast.`);
+  return pick;
+}
+function matchScenario() {
+  const notes = []; let river = null, local = null; liveStorm = false;
+  if (RIVER) {
+    river = riverMatch(notes);
+    twpKeys().forEach(k => { const s = twpStatus(k); if (!s || !s.fresh || !s.up || s.up.id === SITE.river.bankfullId) return;
+      const obs = CAT.find(c => c.id === s.up.id && c.available); if (!obs) return;
+      const kk = Object.keys(SITE.river.bankfull)[0];
+      if (!river || obs[kk] > river[kk]) { river = obs; notes.push(`Township gauge ${esc(TWP.live.gauges[k].name)} reads ${s.stage.toFixed(1)} ft, ${s.label}, so the river layer follows the observed level: <b>${esc(obs.name)}</b>.`); } });
+  }
+  const r6 = live.qpf['6h_rp'] || 0, r24 = live.qpf['24h_rp'] || 0, rrp = Math.max(r6, r24);
+  if (['6h', '24h', '72h'].every(k => live.qpf[k] == null)) notes.push('The NWS rain forecast is unavailable right now.');
+  else if (rrp >= 2) {
+    const fam = r6 >= r24 ? '6-hr' : '24-hr', rain = CAT.filter(c => c.available && c.kind === 'rain');
+    let cand = rain.filter(c => c.duration === fam); if (!cand.length) cand = rain;
+    local = cand.sort((a, b) => Math.abs(Math.log(a.rp / rrp)) - Math.abs(Math.log(b.rp / rrp)))[0] || null;
+    if (local) notes.push(`Forecast rain is about a ${niceRP(rrp)}-year storm, so the map shows the <b>${esc(local.name)}</b>.`);
+  } else if (RIVER) notes.push('Forecast rain is below a 2-year storm.');
+  liveStorm = !!(river || local);
+  if (!river && !local) {
+    const ref = SITE.referenceStorm && CAT.find(c => c.id === SITE.referenceStorm && c.available);
+    if (ref) { local = ref; notes.push((notes.length && !RIVER ? '' : 'No significant storm is forecast. ') + `The map shows the <b>${esc(ref.name)}</b> for reference. ${esc(SITE.referenceNote || '')} It switches when NWS forecasts a real storm.`); }
+    else notes.push('No flooding is forecast, so no flood layer is shown. Pick one below to explore.');
+  }
+  return {river, local, note: notes.join(' ')};
+}
+async function applyAuto() { if (!$('autoMatch').checked) return; const m = matchScenario(); $('scenNote').innerHTML = m.note; await chooseScenarios(m.river ? m.river.id : null, m.local ? m.local.id : null, false); applyVis(); }
+$('autoMatch').onchange = applyAuto;
+function setView(v) {
+  view = v; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  $('viewNote').textContent = v === 'critical' ? 'Roads with 2 ft+ of water over 150 ft+ (main roads 1 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, flooding 1 ft+ deep.'
+    : 'Roads with 1 ft+ over 50 ft+, crossings with ½ ft+ over the road, buildings with 1½ ft+ alongside, flooding ½ ft+ deep.';
+  drawScenario();
+}
+document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => setView(b.dataset.view));
+function depthAt(lng, lat) {
+  if (!scen || !vals) return null;
+  const b = scen.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]), p = P.fromLngLat([lng, lat]);
+  const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (p.y - ne.y) / (sw.y - ne.y);
+  if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) return null;
+  const v = vals.d[(Math.floor(fy * vals.h) * vals.w + Math.floor(fx * vals.w)) * 4]; return v >= 250 ? 0 : v * scen.value_scale;
+}
+function updateKPIs() {
+  if (!scen) { ['kRoads', 'kX', 'kB', 'kA'].forEach(k => $(k).textContent = '–'); return; }
+  $('kRoads').textContent = new Set(scen.roads.features.filter(f => roadOK(f.properties)).map(f => f.properties.name)).size;
+  $('kX').textContent = scen.crossings.features.filter(f => xingOK(f.properties)).length;
+  $('kB').textContent = scen.buildings.features.filter(f => bldgOK(f.properties)).length.toLocaleString();
+  if (vals) {
+    let n = 0; const d = vals.d, thr = TH().depth / scen.value_scale; for (let i = 0; i < d.length; i += 4) if (d[i] < 250 && d[i] >= thr) n++;
+    const b = scen.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]);
+    const m = 40075016.686 * Math.cos(((b[0][0] + b[1][0]) / 2) * Math.PI / 180);   // metres per mercator unit at this latitude
+    const px = ((ne.x - sw.x) * m / vals.w) * ((sw.y - ne.y) * m / vals.h) * 10.7639;
+    $('kA').textContent = Math.round(n * px / 43560).toLocaleString();
+  }
+  const t = TH(), h = v => v === 0.5 ? '½' : v === 1.5 ? '1½' : String(v);
+  $('kRoadsT').textContent = `roads with ${h(t.road)} ft+ of water`; $('kXT').textContent = `crossings with ${h(t.xing)} ft+ over the road`;
+  $('kBT').textContent = `buildings with ${h(t.bldg)} ft+ alongside`; $('kAT').textContent = `acres under ${t.depth >= 1 ? '1' : '½'} ft+`;
+}
+let listTab = 'roads';
+document.querySelectorAll('[data-list]').forEach(b => b.onclick = () => { listTab = b.dataset.list; if (b.classList.contains('kpi')) toggle({crossings: 'xings', buildings: 'bldg', roads: 'roads'}[listTab], true); document.querySelectorAll('#listSeg button').forEach(x => x.classList.toggle('on', x.dataset.list === listTab)); renderList(); });
+const dcls = d => d >= 2 ? ['b-hi', 'Impassable'] : d >= 1 ? ['b-md', 'Hazardous'] : ['b-lo', 'Shallow'];
+function fly(geom) {
+  const bb = bboxOf(geom);
+  if (bb[0][0] === bb[1][0] && bb[0][1] === bb[1][1]) map.flyTo({center: bb[0], zoom: 16.5, duration: 900});
+  else map.fitBounds(bb, {padding: 70, maxZoom: 16.5, duration: 900});
+  if (isPhone()) document.getElementById("mapWrap").scrollIntoView({behavior: "smooth"});
+}
+function renderList() {
+  const box = $('list');
+  if (!scen) { box.innerHTML = '<div class="muted">No flood map loaded.</div>'; return; }
+  let rows = [];
+  if (listTab === 'roads') {
+    const g = {};
+    scen.roads.features.filter(f => roadOK(f.properties)).forEach(f => { const p = f.properties, k = p.name; const r = g[k] = g[k] || {name: k, max: 0, len: 0, n: 0, evac: false, major: false, feats: []};
+      r.major = r.major || p.major; r.evac = r.evac || p.evac; r.max = Math.max(r.max, p.max_ft); r.len += p.len_ft; r.n++; r.feats.push(f.geometry); });
+    rows = Object.values(g).sort((a, b) => (b.evac - a.evac) || (b.major - a.major) || (b.max - a.max)).map(r => { const c = dcls(r.max);
+      return {h: `<div><div class="nm">${esc(r.name)}${r.evac ? '<span class="tag">Evac route</span>' : ''}${r.major ? '<span class="tag blue">Main road</span>' : ''}</div><div class="meta">${r.n} spot${r.n > 1 ? 's' : ''} · about ${r.len.toLocaleString()} ft under water · ${c[1]}</div></div><span class="badge ${c[0]}">${r.max.toFixed(1)} ft</span>`, g: {type: 'GeometryCollection', geometries: r.feats}}; });
+  } else if (listTab === 'crossings') {
+    rows = scen.crossings.features.filter(f => xingOK(f.properties)).sort((a, b) => b.properties.overtop_ft - a.properties.overtop_ft).map(f => { const p = f.properties, o = p.overtop_ft;
+      return {h: `<div><div class="nm">${esc(p.road || 'Road')} at ${esc(p.stream || 'stream')}</div><div class="meta">${esc(p.kind)} ${esc(p.id)}</div></div><span class="badge ${o > 1 ? 'b-hi' : 'b-md'}">${o.toFixed(1)} ft over</span>`, g: f.geometry}; });
+  } else {
+    const all = scen.buildings.features.filter(f => bldgOK(f.properties)).sort((a, b) => b.properties.max_ft - a.properties.max_ft);
+    rows = all.slice(0, 200).map(f => { const p = f.properties, c = dcls(p.max_ft);
+      return {h: `<div><div class="nm">${esc(p.upi && p.upi !== 'nan' ? p.upi : 'Building')}</div><div class="meta">water alongside the building</div></div><span class="badge ${c[0]}">${p.max_ft.toFixed(1)} ft</span>`, g: f.geometry}; });
+    if (all.length > 200) rows.push({h: `<div class="fine">Showing the deepest 200 of ${all.length.toLocaleString()}.</div>`});
+  }
+  box.innerHTML = rows.length ? '' : '<div class="muted">None for this storm at this setting.</div>';
+  rows.forEach(r => { const d = document.createElement(r.g ? 'button' : 'div'); d.className = r.g ? 'item' : ''; d.innerHTML = r.h; if (r.g) d.onclick = () => fly(r.g); box.appendChild(d); });
+}
+
+// ------------------------------------------------------------------ NWS flood-stage maps (River gauges tab)
+let GM = null, curGauge = null, gStage = null, gVals = {};
+const GAUGE_ORDER = SITE.gaugeOrder;
+const GBASE = SITE.gaugeBase || '';
+const gaugesMeta = (SITE.gaugeMaps ? fetch(SITE.gaugeMaps + '?v=' + SITE.v) : Promise.reject()).then(r => r.json()).then(j => (GM = j)).catch(() => null);
+function catOf(stage, cats) { let c = 'normal'; CATS.forEach(k => { if (cats[k] && stage >= cats[k].stage) c = k; }); return c; }
+function liveStage(lid) { const g = GM && GM[lid] && gauges['USGS-' + GM[lid].usgs]; return g && g.stage != null ? g.stage : (nws[lid] && nws[lid].obs != null ? nws[lid].obs : null); }
+function fcatURL(lid, stage) {
+  const v = gVals[lid], m = GM[lid]; if (!v) return BLANK;
+  const c = document.createElement('canvas'); c.width = v.w; c.height = v.h;
+  const off = m.offset || 0, x = c.getContext('2d'), img = x.createImageData(v.w, v.h), d = v.d, o = img.data, S = Math.round((stage - off) * 10);
+  const a = (m.cats.action.stage - off) * 10, mi = (m.cats.minor.stage - off) * 10, mo = (m.cats.moderate.stage - off) * 10, ma = (m.cats.major.stage - off) * 10, lo = (m.stage_min - off) * 10 + 2;
+  const C = [CATRGB.channel, CATRGB.action, CATRGB.minor, CATRGB.moderate, CATRGB.major, CATRGB.record];
+  for (let i = 0; i < d.length; i += 4) {
+    const t = d[i]; if (t === 255 || t > S) continue;
+    const k = t <= lo ? 0 : t <= a ? 1 : t <= mi ? 2 : t <= mo ? 3 : t <= ma ? 4 : 5;
+    const col = C[k]; o[i] = col[0]; o[i + 1] = col[1]; o[i + 2] = col[2]; o[i + 3] = k === 0 ? 170 : 205;
+  }
+  x.putImageData(img, 0, 0); return c.toDataURL();
+}
+let drawPending = false;
+function drawFcat() {
+  if (drawPending) return; drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; if (!curGauge || !GM) return;
+    map.getSource('fcat').updateImage({url: fcatURL(curGauge, gStage), coordinates: corners(GM[curGauge].bounds)}); });
+}
+async function pickGauge(lid, fit) {
+  await gaugesMeta; if (!GM || !GM[lid]) return;
+  curGauge = lid; const m = GM[lid];
+  if (!gVals[lid]) gVals[lid] = await decodePNG(GBASE + m.img + '?v=' + SITE.v);
+  const now = liveStage(lid);
+  gStage = Math.min(m.stage_max, Math.max(m.stage_min, now != null && now >= m.cats.action.stage ? now : m.cats.minor.stage));
+  map.getSource('reach').setData({type: 'Feature', geometry: {type: 'LineString', coordinates: m.reach.map(p => [p[0], p[1]])}, properties: {}});
+  applyVis(); renderGaugePick(); renderGaugeDetail(); drawFcat();
+  if (fit) { const b = m.bounds; map.fitBounds([[b[0][1], b[0][0]], [b[1][1], b[1][0]]], {padding: isPhone() ? 20 : 60, duration: 900, pitch: is3d ? 55 : 0}); }
+}
+function gaugeRow(lid, cls) {
+  const m = GM[lid], s = liveStage(lid), c = s != null ? catOf(s, m.cats) : 'none', fc = nws[lid] && nws[lid].fcPeak;
+  const nm = m.name.replace(/West Branch Brandywine Creek|East Branch Brandywine Creek|Brandywine Creek/, x => x.includes('West') ? 'West Branch' : x.includes('East') ? 'East Branch' : 'Brandywine');
+  return `<button class="grow ${cls || ''}" data-g="${lid}"><div><div class="nm">${esc(nm)}</div><div class="meta">Flood stage ${m.cats.minor.stage} ft${fc != null && isFinite(fc) ? ` · forecast crest ${fc.toFixed(1)} ft` : ''}</div></div>
+    <div class="rt"><div class="st">${s != null ? s.toFixed(1) + ' ft' : '–'}</div><span class="cat ${c === 'normal' ? '' : c}">${c === 'normal' ? 'Normal' : c === 'none' ? 'No data' : CATNAME[c]}</span></div></button>`;
+}
+function wireTwp(box) { box.querySelectorAll('[data-twp]').forEach(b => b.onclick = () => showTwp(b.dataset.twp)); }
+function renderGaugePick() {
+  const tw = twpKeys().map(twpRow).join(''), link = SITE.gaugeLink ? `<a class="grow" href="${SITE.gaugeLink[0]}"><div><div class="nm">${esc(SITE.gaugeLink[1])}</div><div class="meta">${esc(SITE.gaugeLink[2] || '')}</div></div></a>` : '';
+  if (!GM) { $('gpick').innerHTML = (tw || '') + link || '<div class="muted">No flood-stage gauges for this area.</div>'; wireTwp($('gpick')); return; }
+  $('gpick').innerHTML = (WS ? `<button class="grow ws ${curGauge ? '' : 'on'}" id="gWs"><div><div class="nm">${esc(SITE.wsLabel)}</div><div class="meta">Every area colored by its gauge's NWS flood levels</div></div></button>` : '') + GAUGE_ORDER.filter(l => GM[l]).map(l => gaugeRow(l, l === curGauge ? 'on' : '')).join('') + tw + link;
+  $('gpick').querySelectorAll('[data-g]').forEach(b => b.onclick = () => pickGauge(b.dataset.g, true));
+  if ($('gWs')) $('gWs').onclick = () => showWatershed(true);
+  wireTwp($('gpick'));
+}
+function renderNowGauges() {
+  const tw = twpKeys().map(twpRow).join('');
+  $('nowGauges').innerHTML = (GM ? GAUGE_ORDER.filter(l => GM[l]).map(l => gaugeRow(l)).join('') : '') + tw || '<div class="muted">No river gauges with NWS flood stages here.</div>';
+  $('nowGauges').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setTab('gauges'); pickGauge(b.dataset.g, true); });
+  wireTwp($('nowGauges'));
+}
+
+// ---- whole-watershed NWS flood-level map: every area colored by the NWS level (at its governing gauge) at which it first floods
+let WS = null, wsVals = null, wsMode = 'all';
+const wsMeta = (SITE.watershed ? fetch(SITE.watershed + '?v=' + SITE.v) : Promise.reject()).then(r => r.json()).then(j => (WS = j)).catch(() => null);
+const WS_RGB = [null, CATRGB.action, CATRGB.minor, CATRGB.moderate, CATRGB.major, CATRGB.record];
+const levelOf = (gi, stage) => stage == null || !isFinite(stage) ? 0 : WS.levels[gi].filter(v => stage >= v).length;
+function wsLimit(gi) {
+  const lid = WS.gauges[gi];
+  if (wsMode === 'all') return 5;
+  if (wsMode === 'now') return levelOf(gi, liveStage(lid));
+  if (wsMode === 'fc') { const f = nws[lid] && nws[lid].fcPeak; return levelOf(gi, f != null && isFinite(f) ? Math.max(f, liveStage(lid) || 0) : liveStage(lid)); }
+  return +wsMode;      // '1'..'4': every gauge at that NWS level
+}
+function drawWs() {
+  if (!WS || !wsVals) return;
+  const lim = WS.gauges.map((g, i) => wsLimit(i));
+  const c = document.createElement('canvas'); c.width = wsVals.w; c.height = wsVals.h;
+  const x = c.getContext('2d'), img = x.createImageData(wsVals.w, wsVals.h), d = wsVals.d, o = img.data;
+  const K = 4, W2 = Math.ceil(wsVals.w / K), H2 = Math.ceil(wsVals.h / K), low = new Uint8Array(W2 * H2);   // overview: lowest level in each 4x4 block
+  for (let i = 0, px = 0; i < d.length; i += 4, px++) { const L = d[i]; if (!L || L > 5) continue; const z = d[i + 1]; if (z > 4 || L > lim[z]) continue; const col = WS_RGB[L]; o[i] = col[0]; o[i + 1] = col[1]; o[i + 2] = col[2]; o[i + 3] = 215;
+    const b = ((px / wsVals.w | 0) / K | 0) * W2 + ((px % wsVals.w) / K | 0); if (!low[b] || L < low[b]) low[b] = L; }
+  x.putImageData(img, 0, 0);
+  map.getSource('wshed').updateImage({url: c.toDataURL(), coordinates: corners(WS.bounds)});
+  const c2 = document.createElement('canvas'); c2.width = W2; c2.height = H2; const x2 = c2.getContext('2d'), im2 = x2.createImageData(W2, H2), o2 = im2.data;
+  for (let b = 0; b < low.length; b++) { const L = low[b]; if (!L) continue; const col = WS_RGB[L]; o2[b * 4] = col[0]; o2[b * 4 + 1] = col[1]; o2[b * 4 + 2] = col[2]; o2[b * 4 + 3] = 235; }
+  x2.putImageData(im2, 0, 0); map.getSource('wshed2').updateImage({url: c2.toDataURL(), coordinates: corners(WS.bounds)});
+  const n = lim.filter(v => v > 0).length;
+  if ($('wsNote')) $('wsNote').innerHTML = wsMode === 'now' ? (n ? `Showing flooding up to each gauge's current level.` : 'Every gauge is below its NWS Action level right now, so nothing is shaded.') :
+    wsMode === 'fc' ? (n ? 'Showing flooding up to each gauge’s NWS forecast crest (or its current level where higher).' : 'No gauge is forecast to reach its NWS Action level.') : '';
+}
+async function showWatershed(fit) {
+  curGauge = null; await Promise.all([wsMeta, gaugesMeta]); if (!WS) return;
+  if (!wsVals) wsVals = await decodePNG(GBASE + WS.img + '?v=' + SITE.v);
+  renderGaugePick();
+  const modes = [['all', 'Every level'], ['now', 'Now'], ['fc', 'NWS forecast'], ['1', 'All at Action'], ['2', 'All at Minor'], ['3', 'All at Moderate'], ['4', 'All at Major']];
+  $('gdetail').innerHTML = `<div class="gd"><div class="gd-h"><div><h3>${esc(SITE.wsLabel)}</h3><div class="meta">Each place takes the NWS levels of the gauge it drains past</div></div></div>
+    <div class="quick" id="wsModes">${modes.map(([k, t]) => `<button class="chip${k === wsMode ? ' on' : ''}" data-ws="${k}">${t}</button>`).join('')}</div>
+    <p class="note" id="wsNote"></p>
+    <div class="conf">Colors show the NWS level, at the governing gauge, at which each place first gets wet. ${SITE.wsNote} Between our design-storm runs the water surface is interpolated, so the map treats a storm as even across each gauge's area. Real storms vary, and each gauge's NWS levels stand for a different size of flood, so compare colors within an area, not between areas.</div></div>`;
+  $('wsModes').querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { wsMode = b.dataset.ws; $('wsModes').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); drawWs(); });
+  applyVis(); drawWs(); renderLegend();
+  if (fit) { const b = WS.bounds; map.fitBounds(SITE.wsFit || [[b[0][1], b[0][0]], [b[1][1], b[1][0]]], {padding: isPhone() ? 10 : 40, duration: 900, pitch: 0, bearing: 0}); }
+}
+const RUNNAME = {p03: '10-yr 6-hr', p14: '10-yr 24-hr', p17: '100-yr', p19w: 'Ida'};
+function confidence(m, s) {
+  const [lo, hi] = m.model_range;
+  if (s < lo - 0.05) return `<b>Scaled</b> from the smallest model run, which reaches ${lo.toFixed(1)} ft here. Lower stages carry more uncertainty.`;
+  if (s > hi + 0.3) return `<b>Beyond the model runs</b> (highest reaches ${hi.toFixed(1)} ft here). The extent is a rough projection.`;
+  return `<b>Interpolated</b> between model runs that reach ${Object.entries(m.run_stage).map(([k, v]) => `${v.toFixed(1)} ft (${RUNNAME[k] || LADDER_NAME[k] || k})`).join(', ')}.`;
+}
+function renderGaugeDetail() {
+  const lid = curGauge, m = GM[lid]; if (!m) return;
+  const span = m.stage_max - m.stage_min, pct = v => ((v - m.stage_min) / span * 100);
+  const now = liveStage(lid), fc = nws[lid] && nws[lid].fcPeak, rec = m.crests[0];
+  const cutoffs = [m.stage_min, ...CATS.map(k => m.cats[k].stage), m.stage_max];
+  const colors = ['#cfe3f1', CATC.action, CATC.minor, CATC.moderate, CATC.major];
+  const bands = cutoffs.slice(0, -1).map((v, i) => `<span class="band" style="left:${pct(v)}%;width:${pct(cutoffs[i + 1]) - pct(v)}%;background:${colors[i]}"></span>`).join('');
+  const mk = (v, cls, t) => v == null || !isFinite(v) || v < m.stage_min || v > m.stage_max ? '' : `<span class="mk ${cls}" style="left:${pct(v)}%">${t}</span>`;
+  const ticks = []; for (let t = Math.ceil(m.stage_min / 2) * 2; t <= m.stage_max; t += 2) ticks.push(`<span>${t}</span>`);
+  $('gdetail').innerHTML = `<div class="gd">
+    <div class="gd-h"><div><h3>${esc(m.name)}</h3><div class="meta">USGS ${m.usgs} · NWS ${lid}${now != null ? ` · now ${now.toFixed(1)} ft` : ''}</div></div></div>
+    <div class="stagebig"><b id="gsVal">${gStage.toFixed(1)} ft</b><span id="gsCat"></span></div>
+    <div class="staff">${bands}${mk(now, 'now', 'Now')}${mk(fc, 'fc', 'Forecast')}${mk(rec && rec.stage, 'rec', rec ? 'Record ' + rec.date.slice(0, 4) : '')}
+      <input type="range" id="gsR" min="${m.stage_min}" max="${m.stage_max}" step="0.1" value="${gStage}" aria-label="River level at the gauge, feet"></div>
+    <div class="ticks">${ticks.join('')}</div>
+    <div class="catrow">${CATS.map(k => `<button class="catbtn ${k}" data-st="${m.cats[k].stage}">${CATNAME[k]}<small>${m.cats[k].stage} ft</small></button>`).join('')}</div>
+    <div class="quick">${now != null ? `<button class="chip" data-st="${now}">Now ${now.toFixed(1)} ft</button>` : ''}${fc != null && isFinite(fc) ? `<button class="chip" data-st="${fc}">NWS forecast crest ${fc.toFixed(1)} ft</button>` : ''}${rec ? `<button class="chip" data-st="${rec.stage}">Record ${rec.stage.toFixed(1)} ft (${rec.date.slice(0, 4)})</button>` : ''}</div>
+    <div class="conf" id="gsConf"></div>
+    ${m.impacts.length ? `<ul class="impacts" id="gsImp">${m.impacts.slice().sort((a, b) => b.stage - a.stage).map(i => `<li data-s="${i.stage}" style="--c:${CATC[catOf(i.stage, m.cats)] || CATC.action}"><b>${i.stage} ft</b><span>${esc(i.text)}</span></li>`).join('')}</ul><p class="fine">Impact statements from the National Weather Service.</p>` : '<p class="fine">NWS has not published impact statements for this gauge.</p>'}
+    <div class="crests">Highest crests: ${m.crests.slice(0, 4).map(c => `${c.stage.toFixed(1)} ft (${c.date.slice(0, 4)})`).join(', ')}</div>
+    <div class="links"><a href="https://water.noaa.gov/gauges/${lid.toLowerCase()}" target="_blank" rel="noopener">NOAA forecast and hydrograph</a><a href="https://waterdata.usgs.gov/monitoring-location/${m.usgs}/" target="_blank" rel="noopener">USGS gauge page</a></div>
+  </div>`;
+  const r = $('gsR'); r.oninput = () => setStage(+r.value);
+  $('gdetail').querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStage(+b.dataset.st));
+  setStage(gStage);
+}
+function setStage(s) {
+  const m = GM[curGauge]; gStage = Math.min(m.stage_max, Math.max(m.stage_min, Math.round(s * 10) / 10));
+  const r = $('gsR'); if (r && +r.value !== gStage) r.value = gStage;
+  const c = catOf(gStage, m.cats);
+  $('gsVal').textContent = gStage.toFixed(1) + ' ft';
+  $('gsCat').innerHTML = c === 'normal' ? 'below flood stages' : `<span class="cat ${c}">${CATNAME[c]} flooding</span>`.replace('Action flooding', 'Action stage');
+  $('gsConf').innerHTML = confidence(m, gStage) + ' Lidar shows bare ground, so bridges and buildings are not barriers.';
+  document.querySelectorAll('#gsImp li').forEach(li => li.classList.toggle('hit', +li.dataset.s <= gStage));
+  document.querySelectorAll('.catbtn').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.st - gStage) < .05));
+  drawFcat(); renderLegend();
+}
+
+// ------------------------------------------------------------------ Ida high-water marks
+let hwmLoaded = false;
+function loadHwm() {
+  if (hwmLoaded) return; hwmLoaded = true;
+  getJSON(ATLAS + 'data/ida_hwms.json').then(a => map.getSource('hwm').setData({type: 'FeatureCollection', features: a.map(h => ({type: 'Feature', geometry: {type: 'Point', coordinates: [h.lon, h.lat]}, properties: Object.assign({}, h, {ph: JSON.stringify(h.ph || []), photo: !!(h.ph && h.ph.length)})}))})).catch(() => {});
+  getJSON(ATLAS + 'data/usgs_ida_extent.geojson').then(g => map.getSource('usgsIda').setData(g)).catch(() => {});
+}
+function hwmHTML(h) {
+  const ph = JSON.parse(h.ph || '[]').slice(0, 2).map(i => `<a href="${ATLAS}photos/ida/${i}.jpg" target="_blank" rel="noopener"><img src="${ATLAS}photos/ida/${i}.jpg" alt="USGS field photo of the high-water mark" loading="lazy"></a>`).join('');
+  const diff = h.mod != null && h.elev != null ? h.mod - h.elev : null;
+  return `<div class="pp">${ph ? `<div class="pp-photo">${ph}</div>` : ''}<div class="pp-t">${esc(h.place || h.stream)}</div>
+    ${h.hag ? `<div class="pp-big">${(+h.hag).toFixed(1)} ft</div><div class="pp-m">of water above the ground during Ida</div>` : ''}
+    <table>${h.elev != null ? `<tr><td>Surveyed water level</td><td>${(+h.elev).toFixed(1)} ft NAVD88</td></tr>` : ''}${diff != null ? `<tr><td>Model, Ida best match</td><td>${(+h.mod).toFixed(1)} ft (${diff > 0 ? '+' : ''}${diff.toFixed(1)})</td></tr>` : ''}
+    <tr><td>Mark quality</td><td>${esc(h.q)}</td></tr></table>
+    <p class="pp-m" style="margin:6px 0 0">USGS mark ${esc(h.id)}${JSON.parse(h.ph || '[]').length ? ', photo by USGS field crew, Sept 2021' : ''}. <a href="https://www.sciencebase.gov/catalog/item/63a32236d34e176674f520be" target="_blank" rel="noopener">Data</a></p></div>`;
+}
 
 // ------------------------------------------------------------------ legend
+let legendOpen = !isPhone();
 function renderLegend() {
-  const parts = [];
-  if (state.flood && scen) parts.push(`<div class="lg"><div class="lg-t">Flood depth (${esc(scen.meta.name)})</div>${scenR && scenL ? '<div class="lg-n">River flood drawn on top of the local storm. Overlaying two runs approximates a combined event; it does not model how they interact.</div>' : ''}
-    ${[['#add8f0','¼ – ½ ft',.25],['#74b4e6','½ – 1 ft',.5],['#3182ce','1 – 2 ft',1],['#145ab4','2 – 3 ft',2],['#08308c','3 – 5 ft',3],['#3c0a6e','over 5 ft',5]].filter(r=>r[2]>=TH().depth).map(r=>`<div class="lg-r"><i style="background:${r[0]}"></i>${r[1]}</div>`).join('')}
-    <div class="lg-n">Click the map to read the depth at a spot.</div></div>`);
-  if ((state.roads || state.xings) && scen) parts.push(`<div class="lg"><div class="lg-t">Roads &amp; crossings</div>
-    <div class="lg-r"><i style="background:#d7191c"></i>Road: 2 ft+ (impassable)</div><div class="lg-r"><i style="background:#f28e2b"></i>Road: 1 – 2 ft (hazardous)</div>
-    <div class="lg-r"><i style="background:#d7191c;border-radius:50%"></i>Crossing: 1 ft+ over road</div><div class="lg-r"><i style="background:#f28e2b;border-radius:50%"></i>Crossing: water over road</div><div class="lg-r"><i style="background:#ffd84d;border-radius:50%"></i>Crossing: below road</div></div>`);
-  if (state.radar || state.loop) parts.push(`<div class="lg"><div class="lg-t">Radar (rain rate, rough)</div>
-    ${[['#04e9e7','Trace'],['#02b902','~0.1 in/hr'],['#008e00','~0.25 in/hr'],['#fdf802','~0.5 in/hr'],['#fd9500','~1.25 in/hr'],['#fd0000','~2.5 in/hr'],['#bc0000','~4 in/hr'],['#f800fd','8+ in/hr']].map(r=>`<div class="lg-r"><i style="background:${r[0]}"></i>${r[1]}</div>`).join('')}
-    <div class="lg-n">Radar shows reflectivity, not measured rain. Rates are rough. Faint gray-purple squares are very weak returns (clear air, birds, drizzle), not real rain.</div></div>`);
-  if (state.qpf) parts.push(`<div class="lg"><div class="lg-t">Forecast rain, next ${WIN_LABEL[qpfWin]}</div>
-    ${[['#7fff00','0.01"'],['#00ff00','0.10"'],['#008b00','0.25"'],['#104e8b','0.50"'],['#1e90ff','0.75"'],['#00b2ee','1.00"'],['#00eeee','1.25"'],['#8968cd','1.50"'],['#912cee','1.75"'],['#8b008b','2.00"'],['#8b0000','2.50"'],['#ff0000','3.00"+']].map(r=>`<div class="lg-r"><i style="background:${r[0]}"></i>${r[1]}</div>`).join('')}
-    <div class="lg-n">NWS WPC forecast, averaged over ~20 km squares.</div></div>`);
-  if (state.past) parts.push(`<div class="lg"><div class="lg-t">Rain that has fallen</div><div class="lg-n">NOAA MRMS radar + gauge estimate. Greens are light totals, blues moderate, reds and purples heavy. Exact totals for the watershed are in the side panel.</div></div>`);
-  if (state.fema) parts.push(`<div class="lg"><div class="lg-t">FEMA flood zones</div><div class="lg-n"><span style="color:#08306b">■</span> Regulatory floodway · <span style="color:#4292c6">■</span> 1% (100-yr) floodplain · <span style="color:#9ecae1">■</span> 0.2% (500-yr). From FEMA's effective NFHL. Hover for the zone.</div></div>`);
-  if (state.gauges) parts.push(`<div class="lg"><div class="lg-t">Stream gauges</div>
-    <div class="lg-r"><i style="background:#10b981;border-radius:50%"></i>Normal / no flood stage set</div><div class="lg-r"><i style="background:#d8b100;border-radius:50%"></i>Action stage</div><div class="lg-r"><i style="background:#f08a24;border-radius:50%"></i>Minor flooding</div><div class="lg-r"><i style="background:#e0393e;border-radius:50%"></i>Moderate / major</div><div class="lg-r"><i style="background:#38bdf8;transform:rotate(45deg) scale(.8)"></i>Township gauge (stage)</div><div class="lg-r"><i style="background:#f08a24;transform:rotate(45deg) scale(.8)"></i>Township gauge above bankfull</div><div class="lg-r"><i style="background:#94a3b8;transform:rotate(45deg) scale(.8)"></i>Township gauge not reporting</div></div>`);
-  const lg = $('legend');
-  lg.innerHTML = parts.length ? `<div class="lg-head"><span>Legend</span><button class="ghost small" id="lgToggle">${legendMin?'+':'–'}</button></div><div class="lg-body${legendMin?' hidden':''}">${parts.join('')}</div>` : '';
-  const t = $('lgToggle'); if (t) t.onclick = () => { legendMin = !legendMin; renderLegend(); };
+  const p = [];
+  if (tab === 'gauges' && !curGauge && WS) {
+    p.push(`<div class="lg"><div class="lg-t">First floods at<button id="lgT" aria-label="Collapse legend">${legendOpen ? '–' : '+'}</button></div>${legendOpen ? `
+      ${CATS.map(k => `<div class="lg-r"><i style="background:${CATC[k]}"></i>${CATNAME[k]}</div>`).join('')}<div class="lg-r"><i style="background:${CATC.record}"></i>Record crest</div>
+      <div class="lg-n">NWS level at the gauge that governs each area.</div>` : ''}</div>`);
+  } else if (tab === 'gauges' && curGauge && GM) {
+    const m = GM[curGauge];
+    p.push(`<div class="lg"><div class="lg-t">Flooding by NWS stage<button id="lgT" aria-label="Collapse legend">${legendOpen ? '–' : '+'}</button></div>${legendOpen ? `
+      ${CATS.map(k => `<div class="lg-r"><i style="background:${CATC[k]}"></i>${CATNAME[k]} (${m.cats[k].stage} ft)</div>`).join('')}
+      <div class="lg-r"><i style="background:${CATC.record}"></i>Above major</div><div class="lg-r"><i style="background:${CATC.channel}"></i>River channel</div>
+      <div class="lg-n">Each color is the stage at which that ground first gets wet.</div>` : ''}</div>`);
+  } else {
+    if (state.flood && scen && allowed('flood')) p.push(`<div class="lg"><div class="lg-t">Flood depth<button id="lgT" aria-label="Collapse legend">${legendOpen ? '–' : '+'}</button></div>${legendOpen ? `
+      <div class="ramp">${['#add8f0', '#74b4e6', '#3182ce', '#145ab4', '#08308c', '#3c0a6e'].map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>¼</span><span>½</span><span>1</span><span>2</span><span>3</span><span>5+ ft</span></div>
+      ${state.roads ? '<div class="lg-r"><i style="background:#e0352b"></i>Road 2 ft+ · <i style="background:#f08a24;margin-left:4px"></i>1–2 ft</div>' : ''}
+      ${state.xings ? '<div class="lg-r"><i class="dot" style="background:#e0352b"></i>Crossing over-topped</div>' : ''}
+      ${state.bldg ? '<div class="lg-r"><i style="background:#f97316"></i>Building with water alongside</div>' : ''}
+      <div class="lg-n">Tap the map to read the depth.</div>` : ''}</div>`);
+    if (legendOpen && state.hwm) p.push('<div class="lg"><div class="lg-r"><i class="dot" style="background:#ff7043"></i>Ida high-water mark with photo</div></div>');
+    if (legendOpen && (state.radar || state.loop)) p.push(`<div class="lg"><div class="lg-t">Radar</div><div class="ramp">${['#04e9e7', '#02b902', '#fdf802', '#fd9500', '#fd0000', '#bc0000', '#f800fd'].map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>light</span><span>heavy</span></div></div>`);
+    if (legendOpen && state.qpf) p.push(`<div class="lg"><div class="lg-t">Forecast rain</div><div class="ramp">${['#7fff00', '#008b00', '#104e8b', '#1e90ff', '#8968cd', '#8b008b', '#ff0000'].map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>0.01"</span><span>1"</span><span>3"+</span></div></div>`);
+    if (legendOpen && state.fema) p.push('<div class="lg"><div class="lg-t">FEMA flood zones</div><div class="lg-n">Dark blue floodway, blue 1% (100-yr), light 0.2% (500-yr).</div></div>');
+  }
+  $('legend').innerHTML = p.join('');
+  const t = $('lgT'); if (t) t.onclick = () => { legendOpen = !legendOpen; renderLegend(); };
 }
-let legendMin = true;   // legend starts collapsed
 
-// ------------------------------------------------------------------ live data: rain
-const live = {qpf:{}, past:{}, alerts:[]};
+// ------------------------------------------------------------------ live data
+const live = {qpf: {}, alerts: []};
 async function loadPastRain() {
-  const end = new Date(), start = new Date(end - 7*864e5);
-  const d = (x)=> x.toISOString().slice(0,10);
+  const end = new Date(), start = new Date(end - 7 * 864e5), d = x => x.toISOString().slice(0, 10);
   try {
     const j = await getJSON(`https://mesonet.agron.iastate.edu/iemre/multiday/${d(start)}/${d(end)}/${CENTER[0].toFixed(3)}/${CENTER[1].toFixed(3)}/json`);
-    const v = j.data.map(r=> r.mrms_precip_in).filter(x=>x!=null);
-    const sum = (n)=> v.slice(-n).reduce((a,b)=>a+b,0);
-    live.past = {d1: sum(1), d3: sum(3), d7: sum(7)};
-    $('past1').querySelector('.v').textContent = fmtIn(live.past.d1);
-    $('past3').querySelector('.v').textContent = fmtIn(live.past.d3);
-    $('past7').querySelector('.v').textContent = fmtIn(live.past.d7);
-  } catch (e) { ['past1','past3','past7'].forEach(id=> $(id).querySelector('.v').textContent='n/a'); }
+    const v = j.data.map(r => r.mrms_precip_in).filter(x => x != null), sum = n => v.slice(-n).reduce((a, b) => a + b, 0);
+    [['past1', 1], ['past3', 3], ['past7', 7]].forEach(([id, n]) => $(id).querySelector('.v').textContent = fmtIn(sum(n)));
+  } catch (e) { ['past1', 'past3', 'past7'].forEach(id => $(id).querySelector('.v').textContent = 'n/a'); }
 }
 async function qpfAt(layerId) {
-  const q = new URLSearchParams({geometry:`${CENTER[1]},${CENTER[0]}`, geometryType:'esriGeometryPoint', inSR:'4326', spatialRel:'esriSpatialRelIntersects', outFields:'qpf,start_time,end_time,issue_time', returnGeometry:'false', f:'json'});
-  const j = await getJSON(`${QPF}/${layerId}/query?${q}`);
-  const f = (j.features||[]).map(x=>x.attributes);
-  if (!f.length) return {v:0, meta:null};
-  const best = f.reduce((a,b)=> (b.qpf > a.qpf ? b : a));
-  return {v: best.qpf, meta: best};
+  const q = new URLSearchParams({geometry: `${CENTER[1]},${CENTER[0]}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: 'qpf,issue_time', returnGeometry: 'false', f: 'json'});
+  const f = ((await getJSON(`${QPF}/${layerId}/query?${q}`)).features || []).map(x => x.attributes);
+  return f.length ? f.reduce((a, b) => b.qpf > a.qpf ? b : a) : {qpf: 0};
 }
 async function loadQpf() {
-  const wins = [['6h',7,'6-hr','qpf6'], ['24h',1,'24-hr','qpf24'], ['72h',9,'3-day','qpf72'], ['120h',10,'5-day','qpf120'], ['168h',11,'7-day','qpf168']];
-  await Promise.all(wins.map(async ([k, lid, dur, el]) => {
-    try {
-      const r = await qpfAt(lid); live.qpf[k] = r.v;
-      const rp = returnPeriod(r.v, dur); live.qpf[k+'_rp'] = rp ? rp.rp : 0;
-      $(el).querySelector('.v').textContent = fmtIn(r.v);
-      $(el).querySelector('.rp').textContent = r.v >= .05 && rp ? rp.label : '';
-      if (k==='6h' && r.meta) $('qpfIssued').textContent = `Forecast issued ${r.meta.issue_time || ''} UTC.`;
+  await Promise.all([['6h', 7, '6-hr', 'qpf6'], ['24h', 1, '24-hr', 'qpf24'], ['72h', 9, '3-day', 'qpf72'], ['168h', 11, '7-day', 'qpf168']].map(async ([k, lid, dur, el]) => {
+    try { const r = await qpfAt(lid); live.qpf[k] = r.qpf; const rp = returnPeriod(r.qpf, dur); live.qpf[k + '_rp'] = rp ? rp.rp : 0;
+      $(el).querySelector('.v').textContent = fmtIn(r.qpf); $(el).querySelector('.rp').textContent = r.qpf >= .05 && rp ? rp.label : '';
+      if (k === '6h' && r.issue_time) $('qpfIssued').textContent = `NWS forecast issued ${r.issue_time} UTC.`;
     } catch (e) { live.qpf[k] = null; $(el).querySelector('.v').textContent = 'n/a'; }
   }));
 }
 async function loadAlerts() {
-  try {
-    const j = await getJSON(`https://api.weather.gov/alerts/active?point=${CENTER[0].toFixed(4)},${CENTER[1].toFixed(4)}`, {headers:{'Accept':'application/geo+json'}});
-    live.alerts = (j.features||[]);
-    alertLayer.clearLayers(); live.alerts.filter(f=>f.geometry).forEach(f=> alertLayer.addData(f));
+  try { const j = await getJSON(`https://api.weather.gov/alerts/active?point=${CENTER[0].toFixed(4)},${CENTER[1].toFixed(4)}`, {headers: {Accept: 'application/geo+json'}});
+    live.alerts = j.features || []; map.getSource('alerts').setData({type: 'FeatureCollection', features: live.alerts.filter(f => f.geometry).map(f => ({type: 'Feature', geometry: f.geometry, properties: {event: f.properties.event, headline: f.properties.headline}}))});
   } catch (e) { live.alerts = null; }
-  renderAlerts();
-}
-function renderAlerts() {
   const box = $('alerts');
-  if (live.alerts == null) { box.innerHTML = '<div class="fine">Could not reach NWS alerts.</div>'; return; }
-  box.innerHTML = live.alerts.map(f=>{ const p=f.properties, warn=/warning/i.test(p.event);
-    const until = p.ends || p.expires; return `<div class="alert ${warn?'':'minor'}"><b>${esc(p.event)}</b><span class="when">${until?'until '+new Date(until).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'}):''}</span><div>${esc(p.headline||'')}</div></div>`; }).join('');
+  box.innerHTML = live.alerts == null ? '<p class="fine">Could not reach NWS alerts.</p>' : live.alerts.map(f => { const p = f.properties, until = p.ends || p.expires;
+    return `<div class="alert ${/warning/i.test(p.event) ? '' : 'minor'}"><b>${esc(p.event)}</b><span class="when">${until ? 'until ' + new Date(until).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : ''}</span><div>${esc(p.headline || '')}</div></div>`; }).join('');
 }
-
-// ------------------------------------------------------------------ status level
 function computeStatus() {
-  const al = live.alerts || [];
-  const ff = al.filter(f=>FLOOD_EVENTS.test(f.properties.event));
-  const warn = ff.some(f=>/warning/i.test(f.properties.event)), watch = ff.some(f=>/watch|advisory|statement/i.test(f.properties.event));
-  const rp = Math.max(live.qpf['6h_rp']||0, live.qpf['24h_rp']||0, live.qpf['72h_rp']||0);
-  const q6 = live.qpf['6h']||0, q24 = live.qpf['24h']||0;
-  let lvl='low', title='No flooding expected', why=[];
-  if (q6 >= .5 || q24 >= 1) { lvl='watch'; title='Heavy rain in the forecast'; }
-  if (watch || rp >= 2) { lvl='elev'; title='Flooding possible'; }
-  if (warn || rp >= 10) { lvl='high'; title='Flooding likely'; }
-  if (ff.length) why.push(ff.map(f=>f.properties.event).join(', ') + ' in effect.');
-  if (rp >= 1) { const w = (live.qpf['6h_rp']||0) >= rp ? 'next 6 hr' : (live.qpf['24h_rp']||0) >= rp ? 'next 24 hr' : 'next 3 days';
-    why.push(`Forecast rain over the ${w} is about a ${niceRP(rp)}-year storm.`); }
-  else if (['6h','24h','72h'].every(k=> live.qpf[k] == null)) why.push('NWS rain forecast unavailable right now.');
-  else why.push(q24 > 0 ? `Up to ${q24.toFixed(2)}" forecast in the next 24 hr, below a 1-year storm.` : 'No significant rain in the NWS forecast.');
-  const el = $('level'); el.className = 'level ' + lvl; el.textContent = {low:'LOW',watch:'WATCH',elev:'ELEVATED',high:'HIGH'}[lvl];
+  const al = live.alerts || [], ff = al.filter(f => FLOOD_EVENTS.test(f.properties.event));
+  const warn = ff.some(f => /warning/i.test(f.properties.event)), watch = ff.some(f => /watch|advisory|statement/i.test(f.properties.event));
+  const rp = Math.max(live.qpf['6h_rp'] || 0, live.qpf['24h_rp'] || 0, live.qpf['72h_rp'] || 0), q6 = live.qpf['6h'] || 0, q24 = live.qpf['24h'] || 0;
+  const rivers = GM ? GAUGE_ORDER.filter(l => GM[l]).map(l => { const s = liveStage(l); return s != null ? catOf(s, GM[l].cats) : 'normal'; }) : [];
+  const riverWorst = ['major', 'moderate', 'minor', 'action'].find(c => rivers.includes(c));
+  let lvl = 'low', title = 'No flooding expected', why = [];
+  if (q6 >= .5 || q24 >= 1 || riverWorst === 'action') { lvl = 'watch'; title = riverWorst === 'action' ? 'Rivers are running high' : 'Heavy rain in the forecast'; }
+  if (watch || rp >= 2 || riverWorst === 'minor') { lvl = 'elev'; title = 'Flooding possible'; }
+  if (warn || rp >= 10 || riverWorst === 'moderate' || riverWorst === 'major') { lvl = 'high'; title = riverWorst && riverWorst !== 'action' && riverWorst !== 'minor' ? 'River flooding under way' : 'Flooding likely'; }
+  if (ff.length) why.push(ff.map(f => f.properties.event).join(', ') + ' in effect.');
+  if (riverWorst) why.push(`At least one river gauge is at ${riverWorst} stage.`);
+  if (rp >= 1) why.push(`Forecast rain is about a ${niceRP(rp)}-year storm.`);
+  else if (['6h', '24h', '72h'].every(k => live.qpf[k] == null)) why.push('The NWS rain forecast is unavailable right now.');
+  else if (!riverWorst) why.push(q24 > 0 ? `Up to ${q24.toFixed(2)}" of rain forecast in the next 24 hours, less than a 1-year storm. Rivers are below flood stages.` : 'No significant rain in the NWS forecast, and rivers are below flood stages.');
+  const el = $('level'); el.className = 'pill ' + lvl; el.textContent = {low: 'Normal', watch: 'Watch', elev: 'Elevated', high: 'High'}[lvl];
   $('levelTitle').textContent = title; $('levelWhy').textContent = why.join(' ');
-  return rp;
 }
 
-// ------------------------------------------------------------------ forecast → scenario matching
-// River forecast points (NWS NWPS). Flows are converted with ratings fitted to USGS peak records.
-const RIVER_PTS = {PTNP1:{name:'Schuylkill R at Pottstown', usgs:'01472000', key:'qS', scale:1.02}, GRAP1:{name:'Perkiomen Ck at Graterford', usgs:'01473000', key:'qP', scale:1.0}, NRSP1:{name:'Schuylkill R at Norristown', usgs:'01473500', key:null}};
-live.river = {};
-async function loadRiverForecasts() {
-  await Promise.all(Object.keys(RIVER_PTS).map(async lid => {
-    const o = {lid}; try {
-      const g = await getJSON(`https://api.water.noaa.gov/nwps/v1/gauges/${lid}`);
-      o.cats = g.flood && g.flood.categories; o.lat = g.latitude; o.lon = g.longitude; o.name = g.name; o.obs = g.status && g.status.observed; o.fc = g.status && g.status.forecast;
-      try { const sf = await getJSON(`https://api.water.noaa.gov/nwps/v1/gauges/${lid}/stageflow`);
-        const fs = (sf.forecast && sf.forecast.data) || []; const ob = (sf.observed && sf.observed.data) || [];
-        const mx = (arr, k) => arr.reduce((m, d) => (d[k] != null && d[k] > -900 && d[k] > m) ? d[k] : m, -Infinity);
-        o.fcPeakStage = fs.length ? mx(fs,'primary') : null; o.fcPeakFlow = fs.length ? mx(fs,'secondary') : null; // kcfs
-        o.fcUnits = sf.forecast && sf.forecast.secondaryUnits; o.obsFlow = ob.length ? ob[ob.length-1].secondary : null;
-        o.fcPeakTime = (fs.find(d=>d.primary===o.fcPeakStage)||{}).validTime; o.issued = sf.forecast && sf.forecast.issuedTime;
-      } catch (e) {}
-      const rat = M.gauges && M.gauges[RIVER_PTS[lid].usgs];
-      if (o.fcPeakFlow == null && o.fcPeakStage != null && rat) o.fcPeakFlowCfs = rat.a * Math.pow(Math.max(o.fcPeakStage - rat.h0, 0), rat.b);
-      else if (o.fcPeakFlow != null) o.fcPeakFlowCfs = /kcfs/i.test(o.fcUnits||'kcfs') ? o.fcPeakFlow*1000 : o.fcPeakFlow;
-    } catch (e) { o.err = true; }
-    live.river[lid] = o;
-  }));
-  renderRiver();
-}
-// ------------------------------------------------------------------ township gauges (Konect GDS, stage only)
-// Konect blocks browser cross-origin calls, so a GitHub Action copies the readings into data/live every 15 min.
-const TWP = {model:null, live:null};
-const LADDER_NAME = {riv_q12k:'bankfull', riv_2yr:'2-year', riv_5yr:'5-year', riv_10yr:'10-year', riv_25yr:'25-year', riv_50yr:'50-year', riv_100yr:'100-year', riv_500yr:'500-year'};
-async function loadTownshipGauges() {
+// gauges: USGS live readings + NWS flood categories and forecasts
+const gauges = {}, nws = {};
+async function loadGauges() {
+  const [x0, y0, x1, y1] = GAUGE_BBOX;
   try {
-    if (!TWP.model) TWP.model = await getJSON('data/township_gauges_model.json');
-    TWP.live = await getJSON('data/live/township_gauges.json?t=' + Math.floor(Date.now()/3e5));
-  } catch (e) { TWP.live = null; }
-  drawTownshipGauges(); renderRiver();
+    const [lc, ml] = await Promise.all([
+      getJSON(`${USGS}latest-continuous/items?f=json&bbox=${x0},${y0},${x1},${y1}&parameter_code=00065,00060&limit=500`),
+      getJSON(`${USGS}monitoring-locations/items?f=json&bbox=${x0},${y0},${x1},${y1}&site_type_code=ST&limit=500&properties=monitoring_location_name`).catch(() => ({features: []}))]);
+    const names = {}; (ml.features || []).forEach(f => names[f.id] = f.properties.monitoring_location_name);
+    const fresh = Date.now() - 3 * 864e5;
+    (lc.features || []).forEach(f => { const p = f.properties; if (!p.time || new Date(p.time) < fresh) return;
+      const id = p.monitoring_location_id, g = gauges[id] = gauges[id] || {id, name: names[id] || id, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1]};
+      if (p.parameter_code === '00065') g.stage = +p.value; else g.flow = +p.value; g.time = p.time; });
+  } catch (e) { /* USGS unavailable */ }
+  await gaugesMeta;
+  await Promise.all(GAUGE_ORDER.map(async lid => {
+    try { const sf = await getJSON(NWPS + lid + '/stageflow');
+      const ob = (sf.observed && sf.observed.data) || [], fs = (sf.forecast && sf.forecast.data) || [];
+      const last = ob.filter(d => d.primary > -900).pop(), pk = fs.filter(d => d.primary > -900).reduce((m, d) => (!m || d.primary > m.primary) ? d : m, null);
+      const kq = /kcfs/i.test((sf.forecast && sf.forecast.secondaryUnits) || (sf.observed && sf.observed.secondaryUnits) || 'kcfs') ? 1000 : 1;
+      const pq = fs.filter(d => d.secondary > -900).reduce((m, d) => (!m || d.secondary > m.secondary) ? d : m, null);
+      nws[lid] = {obs: last ? last.primary : null, obsQ: last && last.secondary > -900 ? last.secondary * kq : null, fcPeak: pk ? pk.primary : null, fcTime: pk ? pk.validTime : null, fcPeakQ: pq ? pq.secondary * kq : null};
+    } catch (e) { nws[lid] = {}; }
+  }));
+  const byUsgs = {}; if (GM) Object.values(GM).forEach(m => byUsgs['USGS-' + m.usgs] = m);
+  map.getSource('gauges').setData({type: 'FeatureCollection', features: Object.values(gauges).map(g => { const m = byUsgs[g.id];
+    const c = m && g.stage != null ? catOf(g.stage, m.cats) : 'normal';
+    return {type: 'Feature', geometry: {type: 'Point', coordinates: [g.lon, g.lat]}, properties: {id: g.id, nws: !!m, lid: m ? m.lid : '', color: m ? CATC[c] : '#7c8b97', label: m ? `${g.stage != null ? g.stage.toFixed(1) + ' ft' : ''}` : ''}}; })});
+  renderNowGauges(); renderGaugePick(); if (curGauge && tab === 'gauges') renderGaugeDetail(); else if (tab === 'gauges') drawWs();
+}
+async function gaugePopup(id, lngLat) {
+  const g = gauges[id]; if (!g) return;
+  const m = GM && Object.values(GM).find(x => 'USGS-' + x.usgs === id);
+  const pop = new maplibregl.Popup({maxWidth: '340px'}).setLngLat(lngLat).setHTML(`<div class="pp-t">${esc(g.name)}</div>${g.stage != null ? `<div class="pp-big">${g.stage.toFixed(2)} ft</div>` : ''}${g.flow != null ? `<div>${Math.round(g.flow).toLocaleString()} cfs</div>` : ''}
+    ${g.time ? `<div class="pp-m">${new Date(g.time).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}</div>` : ''}<div id="spark" class="pp-m">Loading the last 2 days…</div>
+    ${m ? `<div class="pp-m">NWS flood stage ${m.cats.minor.stage} ft. <a href="#" id="ppG">See flood-stage map</a></div><a href="https://water.noaa.gov/gauges/${m.lid.toLowerCase()}" target="_blank" rel="noopener"><img class="hydro" src="https://water.noaa.gov/resources/hydrographs/${m.lid.toLowerCase()}_hg.png?t=${Math.floor(Date.now() / 9e5)}" alt="NWS observed and forecast hydrograph" onerror="this.remove()"></a>` : ''}
+    <div class="pp-m"><a href="https://waterdata.usgs.gov/monitoring-location/${id.replace('USGS-', '')}/" target="_blank" rel="noopener">USGS gauge page</a></div>`).addTo(map);
+  const pg = document.getElementById('ppG'); if (pg) pg.onclick = e => { e.preventDefault(); pop.remove(); setTab('gauges'); pickGauge(m.lid, true); };
+  try {
+    const pc = g.stage != null ? '00065' : '00060';
+    const j = await getJSON(`${USGS}continuous/items?f=json&monitoring_location_id=${id}&parameter_code=${pc}&time=P2D&limit=1000&skipGeometry=true&properties=time,value`);
+    const p = (j.features || []).map(f => [new Date(f.properties.time).getTime(), +f.properties.value]).filter(x => !isNaN(x[1])).sort((a, b) => a[0] - b[0]);
+    const el = document.getElementById('spark'); if (!el) return; if (p.length < 2) { el.textContent = ''; return; }
+    const W = 220, H = 52, t0 = p[0][0], t1 = p[p.length - 1][0], v0 = Math.min(...p.map(x => x[1])), v1 = Math.max(...p.map(x => x[1]));
+    const d = p.map((x, i) => `${i ? 'L' : 'M'}${((x[0] - t0) / (t1 - t0 || 1) * W).toFixed(1)},${(H - 3 - (x[1] - v0) / ((v1 - v0) || 1) * (H - 8)).toFixed(1)}`).join('');
+    el.innerHTML = `<svg class="spark" width="${W}" height="${H}" aria-hidden="true"><path d="${d}" fill="none" stroke="#17698f" stroke-width="2"/></svg>${pc === '00065' ? 'Stage' : 'Flow'}, last 2 days: ${v0.toFixed(2)} to ${v1.toFixed(2)}`;
+  } catch (e) { const el = document.getElementById('spark'); if (el) el.textContent = ''; }
+}
+
+
+// ------------------------------------------------------------------ township gauges (stage loggers; a GitHub Action copies readings into data/live)
+const TWP = {model: null, live: null};
+const twpKeys = () => TWP.live ? Object.keys(TWP.live.gauges) : [];
+const LADDER_NAME = {riv_q12k: 'bankfull', riv_2yr: '2-year', riv_5yr: '5-year', riv_10yr: '10-year', riv_25yr: '25-year', riv_50yr: '50-year', riv_100yr: '100-year', riv_500yr: '500-year'};
+async function loadTownship() {
+  if (!SITE.township) return;
+  try { if (!TWP.model) TWP.model = await getJSON(SITE.township.model + '?v=' + SITE.v); TWP.live = await getJSON(SITE.township.live + '?t=' + Math.floor(Date.now() / 3e5)); } catch (e) { TWP.live = null; }
+  if (map.getSource('twp')) map.getSource('twp').setData({type: 'FeatureCollection', features: twpKeys().map(k => { const g = TWP.live.gauges[k], s = twpStatus(k);
+    return {type: 'Feature', geometry: {type: 'Point', coordinates: [g.lon, g.lat]}, properties: {k, color: !s || !s.fresh ? '#94a3b8' : s.high ? '#f08a24' : '#17698f', label: s ? s.stage.toFixed(1) + ' ft' : ''}}; })});
 }
 function twpStatus(k) {
   const g = TWP.live && TWP.live.gauges[k], m = TWP.model && TWP.model.gauges[k];
   if (!g || !g.latest) return null;
   const ageH = (Date.now() - new Date(g.latest.t)) / 36e5, stage = g.latest.stage, fresh = ageH <= 6;
-  let level = null, label = '';
-  if (m) {
-    const L_ = m.ladder; const i = L_.findIndex(r => r.stage > stage);
+  let label = '', up = null, high = false;
+  if (m) { const L = m.ladder, i = L.findIndex(r => r.stage > stage);
     if (i === 0) label = 'below the modeled bankfull level';
-    else if (i < 0) { level = L_[L_.length-1]; label = `above the modeled ${LADDER_NAME[level.id]} river level`; }
-    else { level = L_[i-1]; const up = L_[i]; label = `between the modeled ${LADDER_NAME[level.id]} and ${LADDER_NAME[up.id]} river levels`; level = up; }
-  }
-  return {g, m, ageH, stage, fresh, level, label};
+    else if (i < 0) { up = L[L.length - 1]; label = `above the modeled ${LADDER_NAME[up.id]} river level`; high = true; }
+    else { up = L[i]; label = `between the modeled ${LADDER_NAME[L[i - 1].id]} and ${LADDER_NAME[up.id]} river levels`; high = i > 1; } }
+  const datum = (g.datum_navd88 != null ? g.datum_navd88 : m && m.datum_navd88);
+  return {g, m, ageH, stage, fresh, label, up, high, elev: datum != null ? stage + datum : null};
+}
+function twpRow(k) {
+  const s = twpStatus(k), g = TWP.live.gauges[k];
+  const meta = !s ? 'no readings' : s.fresh ? (s.elev != null ? `water at ${s.elev.toFixed(1)} ft NAVD88 · ` : '') + s.label : `not reporting since ${new Date(s.g.latest.t).toLocaleDateString([], {month: 'short', day: 'numeric'})}`;
+  return `<button class="grow" data-twp="${k}"><div><div class="nm">${esc(g.name.replace(/ Bridge$/, ''))}</div><div class="meta">Township gauge · ${meta}</div></div>
+    <div class="rt"><div class="st">${s ? s.stage.toFixed(1) + ' ft' : '–'}</div><span class="cat ${!s || !s.fresh ? 'none' : s.high ? 'minor' : ''}">${!s || !s.fresh ? 'Offline' : s.high ? 'High' : 'Normal'}</span></div></button>`;
 }
 function sparkSVG(series) {
   if (!series || series.length < 2) return '';
-  const xs = series.map(r=>r[0]), ys = series.map(r=>r[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), dy = (y1-y0) || 0.1;
-  const pts = series.map(([x,y]) => `${(5+290*(x-x0)/((x1-x0)||1)).toFixed(1)},${(55-45*(y-y0)/dy).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 300 60" style="width:100%;height:60px;background:#0f1720;border-radius:4px;margin:6px 0"><polyline fill="none" stroke="#60a5fa" stroke-width="2" points="${pts}"/><text x="5" y="12" fill="#9fb3c8" font-size="10">${y1.toFixed(2)} ft</text><text x="5" y="58" fill="#9fb3c8" font-size="10">${y0.toFixed(2)} ft · last ${Math.round((x1-x0)/864e5)} days</text></svg>`;
+  const xs = series.map(r => r[0]), ys = series.map(r => r[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), dy = (y1 - y0) || 0.1;
+  const pts = series.map(([x, y]) => `${(4 + 232 * (x - x0) / ((x1 - x0) || 1)).toFixed(1)},${(50 - 44 * (y - y0) / dy).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 240 54" width="240" height="54" aria-hidden="true"><polyline fill="none" stroke="#17698f" stroke-width="2" points="${pts}"/></svg><div class="pp-m">${y0.toFixed(2)} to ${y1.toFixed(2)} ft over the last ${Math.max(1, Math.round((x1 - x0) / 864e5))} days</div>`;
 }
-function twpPopup(k) {
-  const s = twpStatus(k), g = TWP.live && TWP.live.gauges[k]; if (!g) return 'No data';
-  if (!s) return `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">Township gauge · no readings available</div>`;
-  const when = new Date(s.g.latest.t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
-  return `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">Upper Providence Township gauge (stage only)</div>
-    <div class="pp-big">${s.stage.toFixed(2)} ft</div><div class="pp-m">${when}${s.fresh ? '' : ` · <span class="warn">no new reading for ${s.ageH > 48 ? Math.round(s.ageH/24)+' days' : Math.round(s.ageH)+' hours'}</span>`}</div>
-    ${s.label ? `<div class="pp-m">That is ${s.label} at this bridge${s.m ? ' (provisional gauge datum)' : ''}.</div>` : ''}
-    ${sparkSVG(s.g.series)}<a href="${esc(TWP.live.source)}" target="_blank" rel="noopener">Township gauge page ↗</a>`;
+function twpPopup(k, lngLat) {
+  const s = twpStatus(k), g = TWP.live && TWP.live.gauges[k]; if (!g) return;
+  const m = s && s.m, imp = m && m.impacts ? m.impacts.slice().sort((a, b) => b.elev - a.elev) : [];
+  const html = !s ? `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">No readings available</div>` :
+    `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">Township gauge${s.fresh ? '' : ` · <span class="warn">no new reading for ${s.ageH > 48 ? Math.round(s.ageH / 24) + ' days' : Math.round(s.ageH) + ' hours'}</span>`}</div>
+    <div class="pp-big">${s.stage.toFixed(2)} ft</div><div class="pp-m">${new Date(s.g.latest.t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}${s.elev != null ? ` · water surface ${s.elev.toFixed(2)} ft NAVD88` : ''}</div>
+    ${s.label ? `<div>That is ${s.label} at this bridge.</div>` : ''}${sparkSVG(s.g.series)}
+    ${imp.length ? `<table>${imp.map(i => `<tr><td>${esc(i.label)}</td><td>${i.elev.toFixed(1)} ft</td></tr>`).join('')}</table><div class="pp-m">Township flood elevations (NAVD88).</div>` : ''}
+    <div class="pp-m"><a href="${esc(TWP.live.source)}" target="_blank" rel="noopener">Township gauge page</a></div>`;
+  new maplibregl.Popup({maxWidth: '320px'}).setLngLat(lngLat || [g.lon, g.lat]).setHTML(html).addTo(map);
 }
-const twpMarkers = {};
-function drawTownshipGauges() {
-  Object.values(twpMarkers).forEach(m => gaugeLayer.removeLayer(m));
-  if (!TWP.live) return;
-  Object.entries(TWP.live.gauges).forEach(([k, g]) => {
-    const s = twpStatus(k), col = !s ? '#94a3b8' : !s.fresh ? '#94a3b8' : s.level && s.level.id !== 'riv_q12k' ? '#f08a24' : '#38bdf8';
-    const m = L.marker([g.lat, g.lon], {pane:'ptPane', icon: L.divIcon({className:'', iconSize:[16,16], html:`<div style="width:14px;height:14px;background:${col};border:2px solid #0b2239;transform:rotate(45deg)"></div>`})});
-    m.bindPopup(() => twpPopup(k), {minWidth:260, maxWidth:360}); twpMarkers[k] = m; m.addTo(gaugeLayer);
-  });
-}
-function showTwpGauge(k) {
-  const g = TWP.live && TWP.live.gauges[k]; if (!g) return;
-  if (!state.gauges) toggle('gauges', true);
-  map.setView([g.lat, g.lon], Math.max(map.getZoom(), 14)); twpMarkers[k] && twpMarkers[k].openPopup();
-}
-function renderRiver() {
-  const box = $('riverBox'); if (!box) return;
-  box.innerHTML = Object.entries(RIVER_PTS).map(([lid,p])=>{ const o = live.river[lid] || {};
-    const cat = (o.fc && o.fc.floodCategory) || '', ocat = (o.obs && o.obs.floodCategory) || '';
-    const st = o.obs && o.obs.primary != null ? o.obs.primary.toFixed(1)+' ft now' : 'no data';
-    const pk = o.fcPeakStage != null && isFinite(o.fcPeakStage) ? `forecast crest ${o.fcPeakStage.toFixed(1)} ft${o.fcPeakTime?' '+new Date(o.fcPeakTime).toLocaleString([], {weekday:'short',hour:'numeric'}):''}${o.fcPeakFlowCfs?' (~'+Math.round(o.fcPeakFlowCfs/100)/10+'k cfs)':''}` : 'no forecast';
-    const flood = o.cats ? `flood stage ${o.cats.minor && o.cats.minor.stage} ft` : '';
-    const sev = /major|moderate/i.test(cat) ? 'b-hi' : /minor/i.test(cat) ? 'b-md' : /action/i.test(cat) ? 'b-lo' : 'b-ok';
-    return `<div class="item" data-lid="${lid}" title="Show on map"><div><div class="nm">${esc(p.name)} <span class="fine">(${lid})</span></div><div class="meta">${st} · ${pk} · ${flood}</div></div><span class="badge ${sev}">${esc(((cat||ocat||'—')+'').replace(/_/g,' ').replace(/^no flooding$/i,'Normal').replace(/^\w/,c=>c.toUpperCase()))}</span></div>`; }).join('');
-  if (TWP.live) box.innerHTML += Object.keys(TWP.live.gauges).map(k=>{ const s = twpStatus(k), g = TWP.live.gauges[k];
-    const meta = !s ? 'no readings' : `${s.stage.toFixed(2)} ft ${s.fresh ? 'now' : '<span class="warn">· gauge not reporting since '+new Date(s.g.latest.t).toLocaleDateString([], {month:'short', day:'numeric'})+'</span>'}${s.fresh && s.label ? ' · '+s.label : ''}`;
-    const badge = !s || !s.fresh ? ['b-ok','Offline'] : s.level && s.level.id !== 'riv_q12k' ? ['b-md','High'] : ['b-ok','Normal'];
-    return `<div class="item" data-twp="${k}" title="Show on map"><div><div class="nm">${esc(g.name)} <span class="fine">(township gauge)</span></div><div class="meta">${meta}</div></div><span class="badge ${badge[0]}">${badge[1]}</span></div>`; }).join('');
-  box.querySelectorAll('[data-lid]').forEach(el=> el.onclick = ()=> showRiverGauge(el.dataset.lid));
-  box.querySelectorAll('[data-twp]').forEach(el=> el.onclick = ()=> showTwpGauge(el.dataset.twp));
-}
-window.__upPop = () => { const p = map._popup; if (p && p.isOpen()) { p.update(); p._adjustPan && p._adjustPan(); } };
-const catTxt = c => ((c||'')+'').replace(/_/g,' ').replace(/^no flooding$/i,'normal');
-const nwpsLinks = lid => `<a href="https://water.noaa.gov/gauges/${lid.toLowerCase()}" target="_blank" rel="noopener">NOAA gauge viewer ↗</a>`;
-const nwpsHydro = lid => `<a href="https://water.noaa.gov/gauges/${lid.toLowerCase()}" target="_blank" rel="noopener"><img class="hydro" src="https://water.noaa.gov/resources/hydrographs/${lid.toLowerCase()}_hg.png?t=${Math.floor(Date.now()/9e5)}" alt="NWS observed and forecast hydrograph" style="width:100%;max-width:340px;display:block;margin:6px 0;border-radius:4px;background:#fff" onload="window.__upPop&&window.__upPop()" onerror="this.parentNode.style.display='none'"></a>`;
-function riverForecastLine(lid) {
-  const o = (live.river||{})[lid]; if (!o || o.fcPeakStage == null || !isFinite(o.fcPeakStage)) return '<div class="pp-m">No NWS forecast issued for this gauge right now.</div>';
-  return `<div class="pp-m">NWS forecast crest <b>${o.fcPeakStage.toFixed(1)} ft</b>${o.fcPeakTime?' '+new Date(o.fcPeakTime).toLocaleString([], {weekday:'short',hour:'numeric'}):''}${o.fcPeakFlowCfs?' (~'+Math.round(o.fcPeakFlowCfs/100)/10+'k cfs)':''}${o.cats&&o.cats.minor?' · flood stage '+o.cats.minor.stage+' ft':''}</div>`;
-}
-function showRiverGauge(lid) {
-  const p = RIVER_PTS[lid], o = (live.river||{})[lid] || {};
-  const g = gauges['USGS-' + p.usgs];
-  const lat = g ? g.lat : o.lat, lon = g ? g.lon : o.lon; if (lat == null) return;
-  if (!state.gauges) toggle('gauges', true);
-  map.setView([lat, lon], Math.max(map.getZoom(), 14));
-  const mk = gaugeMarkers[g ? g.id : ''];
-  if (mk) mk.openPopup();
-  else L.popup({maxWidth:360, minWidth:260}).setLatLng([lat,lon]).setContent(`<div class="pp-t">${esc(o.name||p.name)}</div>${riverForecastLine(lid)}${nwpsHydro(lid)}${nwpsLinks(lid)} · <a href="https://waterdata.usgs.gov/monitoring-location/${p.usgs}/" target="_blank" rel="noopener">USGS page ↗</a>`).openOn(map);
-}
-function matchScenario() {
-  const rv = live.river || {}; const qS = rv.PTNP1 && rv.PTNP1.fcPeakFlowCfs, qP = rv.GRAP1 && rv.GRAP1.fcPeakFlowCfs;
-  const notes = []; let river = null, local = null;
-  if (qS == null && qP == null) notes.push('NWS river forecasts could not be reached.');
-  else {
-    const wantS = (qS||0)*RIVER_PTS.PTNP1.scale, wantP = (qP||0);
-    notes.push(`NWS forecast crest: Schuylkill ~${Math.round(wantS/100)/10}k cfs, Perkiomen ~${Math.round(wantP/100)/10}k cfs.`);
-    if (wantS < 12000 && wantP < 6000) notes.push('Rivers are forecast to stay within their banks.');
-    else {
-      const ladder = CAT.filter(c=>c.kind==='river' && (c.rp!=null || c.id==='riv_q12k')).sort((a,b)=>a.qS-b.qS);
-      const want = ladder.find(c=> c.qS >= wantS && c.qP >= wantP) || ladder[ladder.length-1];
-      river = want.available ? want : (ladder.filter(c=>c.available && c.qS>=want.qS)[0] || ladder.filter(c=>c.available).pop());
-      if (river) notes.push(`River layer: <b>${esc(river.name)}</b> (closest modeled level at or above the forecast).`);
+function showTwp(k) { const g = TWP.live.gauges[k]; map.flyTo({center: [g.lon, g.lat], zoom: Math.max(map.getZoom(), 14), duration: 800}); twpPopup(k); if (isPhone()) $('mapWrap').scrollIntoView({behavior: 'smooth'}); }
+
+// ------------------------------------------------------------------ map clicks
+function wire() {
+  const hand = id => { map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', id, () => map.getCanvas().style.cursor = ''); };
+  ['gauges', 'twp', 'hwm', 'roads', 'xings', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx'].forEach(hand);
+  map.on('click', e => {
+    const f = map.queryRenderedFeatures(e.point, {layers: ['twp', 'gauges', 'hwm', 'xings', 'roads', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'alerts-f'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none')})[0];
+    if (f) {
+      const p = f.properties, L = f.layer.id; let h = '';
+      if (L === 'gauges') return gaugePopup(p.id, e.lngLat);
+      if (L === 'twp') return twpPopup(p.k, e.lngLat);
+      if (L === 'hwm') h = hwmHTML(p);
+      else if (L === 'xings') h = `<div class="pp-t">${esc(p.kind)} · ${esc(p.road || 'road')}</div><div class="pp-big">${(+p.overtop_ft).toFixed(1)} ft over the road</div><div class="pp-m">${esc(p.stream)} · peak water ${p.wse} ft, road ${p.crest} ft (NAVD88)</div>`;
+      else if (L === 'roads') h = `<div class="pp-t">${esc(p.name)}</div><div class="pp-big">${(+p.max_ft).toFixed(1)} ft</div><div>${dcls(+p.max_ft)[1]} · about ${p.len_ft} ft of road under water</div><div class="pp-m">${p.evac === true || p.evac === 'true' ? 'Evacuation route · ' : ''}Owner: ${esc(p.owner || 'n/a')}</div>`;
+      else if (/^b(pts|fp)/.test(L)) h = `<div class="pp-t">Building</div><div class="pp-big">${(+p.max_ft).toFixed(1)} ft</div><div>of modeled water alongside (not inside depth)</div><div class="pp-m">${scen ? esc(scen.meta.name) : ''}</div>`;
+      else if (L === 'allx') h = `<div class="pp-t">${esc(p.kind)} ${esc(p.cid)}</div>${esc(p.road || 'Road')} over ${esc(p.stream || 'stream')}<div class="pp-m">Drainage area ${Math.round(p.da_ac || 0).toLocaleString()} ac · ${esc(p.src)}</div>`;
+      else if (L === 'alerts-f') h = `<div class="pp-t">${esc(p.event)}</div><div class="pp-m">${esc(p.headline || '')}</div>`;
+      new maplibregl.Popup({maxWidth: '320px'}).setLngLat(e.lngLat).setHTML(h).addTo(map); return;
     }
-  }
-  // ground truth from the township gauges: if a fresh reading is above the level picked from the forecast, use it
-  if (TWP.live) Object.keys(TWP.live.gauges).forEach(k => { const s = twpStatus(k); if (!s || !s.fresh || !s.level || s.level.id === 'riv_q12k') return;
-    const obs = CAT.find(c => c.id === s.level.id && c.available); if (!obs) return;
-    if (!river || obs.qS > river.qS || obs.qP > river.qP) { river = obs; notes.push(`Township gauge ${esc(TWP.live.gauges[k].name)} reads ${s.stage.toFixed(1)} ft, ${s.label}; the river layer follows the observed level: <b>${esc(obs.name)}</b>.`); } });
-  const r6 = live.qpf['6h_rp']||0, r24 = live.qpf['24h_rp']||0, rrp = Math.max(r6, r24);
-  if (['6h','24h','72h'].every(k=> live.qpf[k] == null)) notes.push('NWS rain forecast unavailable.');
-  else if (rrp >= 2) {
-    const fam = r6 >= r24 ? '6-hr' : '24-hr';
-    const rain = CAT.filter(c=>c.available && c.kind==='rain');
-    let cand = rain.filter(c=>c.duration===fam); if (!cand.length) cand = rain;
-    local = cand.sort((a,b)=> Math.abs(Math.log(a.rp/rrp)) - Math.abs(Math.log(b.rp/rrp)))[0] || null;
-    if (local) notes.push(`Forecast rain is about a ${niceRP(rrp)}-year storm. Local storm layer: <b>${esc(local.name)}</b>.`);
-  } else notes.push('Forecast rain is below a 2-year storm.');
-  if (!river && !local) notes.push('No flooding layer is shown. Pick one from the lists to explore.');
-  return {river, local, note: notes.join(' ')};
-}
-function fillScenarioSelect() {
-  const opt = c => `<option value="${c.id}" ${c.available?'':'disabled'}>${esc(c.name)}${c.available?'':'  (not modeled yet)'}</option>`;
-  $('scenarioSel').innerHTML = '<option value="">— no river flood —</option>' + CAT.filter(c=>c.kind==='river' || c.kind==='combo').map(opt).join('');
-  $('localSel').innerHTML = '<option value="">— no local storm —</option>' + CAT.filter(c=>c.kind==='rain').sort((a,b)=>(a.duration>b.duration)-(a.duration<b.duration) || a.rp-b.rp).map(opt).join('');
-}
-async function applyScenarioChoice() {
-  let note;
-  if ($('autoMatch').checked) { const m = matchScenario(); $('scenarioSel').value = m.river ? m.river.id : ''; $('localSel').value = m.local ? m.local.id : ''; note = m.note; }
-  else { const n = [$('scenarioSel').value, $('localSel').value].map(id=>CAT.find(x=>x.id===id)).filter(Boolean).map(c=>esc(c.name));
-    note = n.length ? `Showing <b>${n.join('</b> with <b>')}</b>${n.length>1?' (river layer on top)':''}.` : 'No flood layer selected.'; }
-  const comboPicked = (CAT.find(c=>c.id===$('scenarioSel').value)||{}).kind === 'combo';
-  if (comboPicked && $('localSel').value) { note += ' <span class="warn">The combined run already includes rain, so the local storm layer is ignored.</span>'; }
-  await setScenario($('scenarioSel').value, comboPicked ? '' : $('localSel').value);
-  if (scen && scen.stats.run_complete === false) note += '<br><span class="warn">One of these model runs did not finish. Results are partial.</span>';
-  $('scenNote').innerHTML = note;
-  renderLegend();
-}
-$('autoMatch').onchange = applyScenarioChoice;
-document.querySelectorAll('#viewSeg button').forEach(b=> b.onclick = ()=> setView(b.dataset.view));
-$('scenarioSel').onchange = $('localSel').onchange = () => { $('autoMatch').checked = false; applyScenarioChoice(); };
-
-// ------------------------------------------------------------------ KPIs + lists
-function updateKPIs() {
-  const s = scen && scen.stats;
-  if (!s) { ['kRoads','kX','kB','kA'].forEach(k=>$(k).textContent='–'); return; }
-  const roads = scen.roads.features.filter(f=>roadOK(f.properties));
-  $('kRoads').textContent = new Set(roads.map(f=>f.properties.name)).size;
-  $('kX').textContent = scen.crossings.features.filter(f=>xingOK(f.properties)).length;
-  $('kB').textContent = scen.buildings.features.filter(f=>bldgOK(f.properties)).length;
-  { let n = 0; if (floodVals) { const d = floodVals.d, thr = TH().depth / scen.value_scale; for (let i=0;i<d.length;i+=4) if (d[i] < 250 && d[i] >= thr) n++; }
-    if (floodVals) {
-      const bb = scen.bounds, sw = L.CRS.EPSG3857.project(L.latLng(bb[0])), ne = L.CRS.EPSG3857.project(L.latLng(bb[1]));
-      const px = ((ne.x-sw.x)/floodVals.w) * ((ne.y-sw.y)/floodVals.h) * Math.pow(Math.cos(bb[0][0]*Math.PI/180),2) * 10.7639; // sq ft per pixel
-      $('kA').textContent = Math.round(n * px / 43560);
-    } else $('kA').textContent = '–'; }
-  const t = TH();
-  const fmt = v => v===0.5?'½':v===1.5?'1½':String(v);
-  $('kRoadsT').textContent = `roads with ${fmt(t.road)} ft+ of water (main roads ${fmt(t.mainRoad)} ft+)`;
-  $('kXT').textContent = `culverts / bridges with ${fmt(t.xing)} ft+ over the road`;
-  $('kBT').textContent = `buildings with ${fmt(t.bldg)} ft+ water alongside`;
-  $('kAT').textContent = `acres under ${t.depth>=1?'1':'½'} ft+ of water`;
-}
-let curTab = 'roads';
-document.querySelectorAll('#tabs button').forEach(b=> b.onclick = ()=> setTab(b.dataset.tab));
-document.querySelectorAll('.kpi[data-tab]').forEach(k=> k.onclick = ()=> setTab(k.dataset.tab));
-function setTab(t) { curTab = t; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===t)); renderList(); }
-function zoomTo(geom) {
-  const l = L.geoJSON(geom); const b = l.getBounds();
-  if (geom.type === 'Point') map.setView(b.getCenter(), 17); else map.fitBounds(b, {maxZoom:17, padding:[60,60]});
-}
-function renderList() {
-  const box = $('list');
-  if (curTab === 'gauges') return renderGaugeList();
-  if (!scen) { box.innerHTML = '<div class="fine">No flood scenario loaded.</div>'; return; }
-  let rows = [];
-  if (curTab === 'roads') {
-    // group segments by road name
-    const g = {};
-    scen.roads.features.filter(f=>roadOK(f.properties)).forEach(f=>{ const p=f.properties; const k=p.name; (g[k] = g[k] || {name:k, max:0, len:0, n:0, evac:false, major:false, feats:[]}); g[k].major = g[k].major || p.major; g[k].max=Math.max(g[k].max,p.max_ft); g[k].len+=p.len_ft; g[k].n++; g[k].evac = g[k].evac || p.evac; g[k].feats.push(f); });
-    rows = Object.values(g).sort((a,b)=> (b.evac-a.evac) || (b.major-a.major) || (b.max-a.max)).map(r=>{ const c=depthClass(r.max); return {html:`<div><div class="nm">${esc(r.name)}${r.evac?'<span class="evac">EVAC</span>':''}${r.major?'<span class="evac" style="color:#9fd3ff;border-color:#2f5d80">MAJOR</span>':''}</div><div class="meta">${r.n} spot${r.n>1?'s':''} · ~${r.len} ft under water · ${c[1]}</div></div><span class="badge ${c[0]}">${r.max.toFixed(1)} ft</span>`, geom:{type:'GeometryCollection', geometries:r.feats.map(f=>f.geometry)}}; });
-  } else if (curTab === 'crossings') {
-    rows = scen.crossings.features.filter(f=> xingOK(f.properties)).sort((a,b)=>b.properties.overtop_ft-a.properties.overtop_ft).map(f=>{ const p=f.properties, o=p.overtop_ft;
-      const b = o>1?['b-hi',`${o.toFixed(1)} ft over`]:o>0?['b-md',`${o.toFixed(1)} ft over`]:['b-ok',`${(-o).toFixed(1)} ft below`];
-      return {html:`<div><div class="nm">${esc(p.road||'Road')} at ${esc(p.stream||'stream')}</div><div class="meta">${esc(p.kind)} ${esc(p.id)}</div></div><span class="badge ${b[0]}">${b[1]}</span>`, geom:f.geometry}; });
-  } else if (curTab === 'buildings') {
-    rows = scen.buildings.features.filter(f=>bldgOK(f.properties)).sort((a,b)=>b.properties.max_ft-a.properties.max_ft).slice(0,300).map(f=>{ const p=f.properties, c=depthClass(p.max_ft);
-      return {html:`<div><div class="nm">Parcel ${esc(p.upi||'n/a')}</div><div class="meta">water alongside building</div></div><span class="badge ${c[0]}">${p.max_ft.toFixed(1)} ft</span>`, geom:f.geometry}; });
-    { const nb = scen.buildings.features.filter(f=>bldgOK(f.properties)).length; if (nb > 300) rows.push({html:`<div class="fine">Showing deepest 300 of ${nb}.</div>`}); }
-  }
-  box.innerHTML = rows.length ? '' : '<div class="fine">None for this storm.</div>';
-  rows.forEach(r=>{ const d=document.createElement('div'); d.className='item'; d.innerHTML=r.html; if (r.geom) d.onclick=()=>zoomTo(r.geom); box.appendChild(d); });
-}
-
-// ------------------------------------------------------------------ gauges (USGS + NWS NWPS)
-const gauges = {};   // id -> {name, lat, lon, stage, flow, time, nws}
-const catColor = {action:'#d8b100', minor:'#f08a24', moderate:'#e0393e', major:'#9b111e'};
-async function loadGauges() {
-  const [x0,y0,x1,y1] = GAUGE_BBOX;
-  try {
-    const [lc, ml] = await Promise.all([
-      getJSON(`${USGS}latest-continuous/items?f=json&bbox=${x0},${y0},${x1},${y1}&parameter_code=00065,00060&limit=500`),
-      getJSON(`${USGS}monitoring-locations/items?f=json&bbox=${x0},${y0},${x1},${y1}&site_type_code=ST&limit=500&properties=monitoring_location_name`).catch(()=>({features:[]}))
-    ]);
-    const names = {}; (ml.features||[]).forEach(f=> names[f.id] = f.properties.monitoring_location_name);
-    const fresh = Date.now() - 3*864e5;
-    (lc.features||[]).forEach(f=>{ const p=f.properties; if (!p.time || new Date(p.time) < fresh) return;
-      const id = p.monitoring_location_id; const g = gauges[id] = gauges[id] || {id, name: names[id] || id, lon:f.geometry.coordinates[0], lat:f.geometry.coordinates[1], src:'USGS'};
-      if (p.parameter_code==='00065') g.stage = +p.value; else g.flow = +p.value; g.time = p.time; });
-  } catch (e) { /* USGS unavailable */ }
-  try {
-    const j = await getJSON(`https://api.water.noaa.gov/nwps/v1/gauges?bbox.xmin=${x0}&bbox.ymin=${y0}&bbox.xmax=${x1}&bbox.ymax=${y1}&srid=EPSG_4326`);
-    (j.gauges||[]).forEach(n=>{ const usgsId = n.usgsId ? 'USGS-' + n.usgsId : null; const g = (usgsId && gauges[usgsId]) || (gauges['NWS-'+n.lid] = gauges['NWS-'+n.lid] || {id:'NWS-'+n.lid, name:n.name, lat:n.latitude, lon:n.longitude, src:'NWS'});
-      g.nws = {lid:n.lid, cat:(n.status&&n.status.observed&&n.status.observed.floodCategory)||'', fcat:(n.status&&n.status.forecast&&n.status.forecast.floodCategory)||'', obs:n.status&&n.status.observed&&n.status.observed.primary, units:n.status&&n.status.observed&&n.status.observed.primaryUnit}; if (!g.name || g.name.startsWith('USGS-')) g.name = n.name; });
-  } catch (e) { /* NWPS unavailable */ }
-  // one marker per site: fold NWS-only entries into the nearest USGS gauge (within 1 km) and drop the rest
-  Object.values(gauges).filter(g=>g.src==='NWS').forEach(n=>{
-    let best=null, bd=1000;
-    Object.values(gauges).filter(g=>g.src==='USGS').forEach(u=>{ const d=map.distance([n.lat,n.lon],[u.lat,u.lon]); if (d<bd) { bd=d; best=u; } });
-    if (best && !best.nws) best.nws = n.nws;
-    delete gauges[n.id];
-  });
-  drawGauges(); drawTownshipGauges(); if (curTab==='gauges') renderGaugeList();
-}
-// where is a gauge relative to the modeled watershed?
-const OUTLET = [40.0935, -75.4715];
-const wsRings = (()=>{ const g = M.watershed.features[0].geometry; return g.type==='Polygon' ? [g.coordinates[0]] : g.coordinates.map(p=>p[0]); })();
-function inWs(lat, lon) { return wsRings.some(r=>{ let c=false; for (let i=0,j=r.length-1;i<r.length;j=i++) { const [xi,yi]=r[i],[xj,yj]=r[j]; if (((yi>lat)!==(yj>lat)) && (lon < (xj-xi)*(lat-yi)/(yj-yi)+xi)) c=!c; } return c; }); }
-function gaugeWhere(g) {
-  if (inWs(g.lat, g.lon)) return 'In model area';
-  if (map.distance([g.lat,g.lon], OUTLET) < 2500) return 'Just downstream of model area';
-  return 'Outside model area';
-}
-function gaugeColor(g) { const c = g.nws && (g.nws.cat||'').toLowerCase(); return catColor[c] || '#10b981'; }
-function drawGauges() {
-  gaugeLayer.clearLayers(); Object.keys(gaugeMarkers).forEach(k=>delete gaugeMarkers[k]);
-  Object.values(gauges).forEach(g=>{
-    const m = L.circleMarker([g.lat,g.lon], {pane:'ptPane', radius:7, weight:2, color:'#0b3b2c', fillColor:gaugeColor(g), fillOpacity:1});
-    gaugeMarkers[g.id] = m; m.bindPopup(()=> gaugePopup(g), {minWidth:260, maxWidth:360}); m.on('popupopen', ()=> loadSpark(g, m)); m.addTo(gaugeLayer);
-  });
-}
-function gaugePopup(g) {
-  const nws = g.nws ? `<div class="pp-m">NWS ${esc(g.nws.lid)} · observed: ${esc(catTxt(g.nws.cat)||'no flood category')}${g.nws.fcat?' · forecast: '+esc(catTxt(g.nws.fcat)):''}</div>` : '';
-  const lid = g.nws && g.nws.lid;
-  const noaa = lid ? `${RIVER_PTS[lid] ? riverForecastLine(lid) : ''}${nwpsHydro(lid)}` : '';
-  return `<div class="pp-t">${esc(g.name)}</div><div class="pp-m">${gaugeWhere(g)}</div>${g.stage!=null?`<div class="pp-big">${g.stage.toFixed(2)} ft</div>`:''}${g.flow!=null?`<div>${Math.round(g.flow)} cfs</div>`:''}${g.time?`<div class="pp-m">${new Date(g.time).toLocaleString()}</div>`:''}${nws}<div id="spark-${g.id.replace(/\W/g,'')}" class="pp-m">${g.src==='USGS'?'Loading last 2 days…':''}</div>${noaa}<div>${g.src==='USGS'?`<a href="https://waterdata.usgs.gov/monitoring-location/${g.id.replace('USGS-','')}/" target="_blank" rel="noopener">USGS page ↗</a>`:''}${lid?(g.src==='USGS'?' · ':'')+nwpsLinks(lid):''}</div>`;
-}
-async function loadSpark(g) {
-  if (g.src !== 'USGS') return;
-  const el = () => document.getElementById('spark-' + g.id.replace(/\W/g,''));
-  try {
-    const pc = g.stage != null ? '00065' : '00060';
-    const j = await getJSON(`${USGS}continuous/items?f=json&monitoring_location_id=${g.id}&parameter_code=${pc}&time=P2D&limit=1000&skipGeometry=true&properties=time,value`);
-    const pts = (j.features||[]).map(f=>[new Date(f.properties.time).getTime(), +f.properties.value]).filter(p=>!isNaN(p[1])).sort((a,b)=>a[0]-b[0]);
-    if (pts.length < 2 || !el()) { if (el()) el().textContent=''; return; }
-    const W=210,H=54, t0=pts[0][0], t1=pts[pts.length-1][0], v0=Math.min(...pts.map(p=>p[1])), v1=Math.max(...pts.map(p=>p[1]))||1;
-    const d = pts.map((p,i)=>`${i?'L':'M'}${((p[0]-t0)/(t1-t0||1)*W).toFixed(1)},${(H-2-(p[1]-v0)/((v1-v0)||1)*(H-6)).toFixed(1)}`).join('');
-    el().innerHTML = `<svg class="spark" width="${W}" height="${H}"><path d="${d}" fill="none" stroke="#3fa9f5" stroke-width="2"/></svg>${pc==='00065'?'Stage':'Flow'}, last 2 days: ${v0.toFixed(2)} – ${v1.toFixed(2)}`;
-  } catch (e) { if (el()) el().textContent = ''; }
-}
-function renderGaugeList() {
-  const box = $('list'); const gs = Object.values(gauges);
-  if (!gs.length) { box.innerHTML = '<div class="fine">No live gauges reached.</div>'; return; }
-  box.innerHTML = '';
-  const rank = (g)=> ({'In model area':0,'Just downstream of model area':1}[gaugeWhere(g)] ?? 2);
-  gs.sort((a,b)=> rank(a)-rank(b) || (b.nws?1:0)-(a.nws?1:0) || a.name.localeCompare(b.name)).forEach(g=>{
-    const d=document.createElement('div'); d.className='item';
-    const cat = g.nws && g.nws.cat ? g.nws.cat : '';
-    d.innerHTML = `<div><div class="nm">${esc(g.name)}</div><div class="meta">${gaugeWhere(g)} · ${g.flow!=null?Math.round(g.flow)+' cfs · ':''}${g.time?new Date(g.time).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):''}${g.nws?' · NWS '+esc(g.nws.lid):''}</div></div><span class="badge ${/moderate|major/i.test(cat)?'b-hi':/minor/i.test(cat)?'b-md':/action/i.test(cat)?'b-lo':'b-ok'}">${g.stage!=null?g.stage.toFixed(2)+' ft':(cat||'live')}</span>`;
-    d.onclick = ()=>{ map.setView([g.lat,g.lon], 15); };
-    box.appendChild(d);
+    if (tab === 'gauges' && !curGauge && WS && wsVals) {
+      const b = WS.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]), q = P.fromLngLat([e.lngLat.lng, e.lngLat.lat]);
+      const fx = (q.x - sw.x) / (ne.x - sw.x), fy = (q.y - ne.y) / (sw.y - ne.y); if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) return;
+      const i = (Math.floor(fy * wsVals.h) * wsVals.w + Math.floor(fx * wsVals.w)) * 4, L = wsVals.d[i], z = wsVals.d[i + 1]; if (!L || z > 4) return;
+      const lid = WS.gauges[z], m = GM[lid], lv = ['', 'Action', 'Minor', 'Moderate', 'Major', 'the record crest'][L], st = WS.levels[z][L - 1];
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<div class="pp-t">Floods at ${lv}</div><div>when the ${esc(m.name.replace(/^.* (at|below|near) /, ''))} gauge reaches about ${st.toFixed(1)} ft</div><div class="pp-m">Screening estimate from the flood models, assuming an even storm. <a href="#" id="ppGg">Open this gauge</a></div>`).addTo(map);
+      const a2 = document.getElementById('ppGg'); if (a2) a2.onclick = ev => { ev.preventDefault(); document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove()); pickGauge(lid, true); };
+      return;
+    }
+    if (tab === 'gauges' && curGauge) {
+      const v = gVals[curGauge], m = GM[curGauge]; if (!v) return;
+      const b = m.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]), q = P.fromLngLat([e.lngLat.lng, e.lngLat.lat]);
+      const fx = (q.x - sw.x) / (ne.x - sw.x), fy = (q.y - ne.y) / (sw.y - ne.y); if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) return;
+      const t = v.d[(Math.floor(fy * v.h) * v.w + Math.floor(fx * v.w)) * 4]; if (t === 255) return;
+      const st = t / 10 + (m.offset || 0), c = catOf(st, m.cats);
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<div class="pp-t">Gets wet at about ${st.toFixed(1)} ft</div><div>on the ${esc(m.name.split(' at ')[1] || m.name.split(' below ')[1] || '')} gauge${c !== 'normal' ? ` (${CATNAME[c]} stage)` : ''}</div><div class="pp-m">Screening estimate from the model and 10-ft lidar.</div>`).addTo(map);
+      return;
+    }
+    if (state.flood && scen) {
+      const d = depthAt(e.lngLat.lng, e.lngLat.lat); if (d == null) return;
+      const txt = d < .25 ? 'Little or no standing water expected here.' : d < .5 ? 'Shallow water. Passable with care.' : d < 1 ? 'Hazardous: can stall cars and knock a person over.' : 'Dangerous: do not enter. Can float vehicles.';
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<div class="pp-m">${esc(scen.meta.name)}</div><div class="pp-big">${d.toFixed(1)} ft</div><div>${txt}</div>`).addTo(map);
+    }
   });
 }
 
 // ------------------------------------------------------------------ exports
-function download(name, text, type) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
-}
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 $('btnSar').onclick = () => {
-  if (!scen) return;
-  const tag = scen.meta.name;
-  const feats = []
-    .concat(scen.extent.features.map(f=>({type:'Feature', geometry:f.geometry, properties:{title:`Flooding ${f.properties.depth_class}`, description:tag, class:'Shape', fill: f.properties.depth_class==='3+ ft'?'#08308C':'#3182CE', 'fill-opacity':0.35, stroke:'#08308C', 'stroke-width':1}})))
-    .concat(scen.roads.features.filter(f=>roadOK(f.properties)).map(f=>({type:'Feature', geometry:f.geometry, properties:{title:`${f.properties.name}: ${f.properties.max_ft.toFixed(1)} ft`, description:`${tag}. ~${f.properties.len_ft} ft of road under water.`, class:'Shape', stroke: f.properties.max_ft>=1?'#D7191C':'#F28E2B', 'stroke-width':5}})))
-    .concat(scen.crossings.features.filter(f=>xingOK(f.properties)).map(f=>({type:'Feature', geometry:f.geometry, properties:{title:`${f.properties.road||'Road'} crossing: ${f.properties.overtop_ft.toFixed(1)} ft over`, description:`${f.properties.kind} ${f.properties.id} over ${f.properties.stream}. ${tag}`, class:'Marker', 'marker-color': f.properties.overtop_ft>1?'D7191C':'F28E2B', 'marker-symbol':'danger'}})));
-  download(`UpperProvidence_${scen.meta.id.replace('+','_with_')}_SARTopo.geojson`, JSON.stringify({type:'FeatureCollection', features:feats}), 'application/geo+json');
+  if (!scen) return; const tag = scen.meta.name;
+  const feats = [].concat(scen.extent.features.map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `Flooding ${f.properties.depth_class}`, description: tag, class: 'Shape', fill: f.properties.depth_class === '3+ ft' ? '#08308C' : '#3182CE', 'fill-opacity': .35, stroke: '#08308C', 'stroke-width': 1}})),
+    scen.roads.features.filter(f => roadOK(f.properties)).map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `${f.properties.name}: ${f.properties.max_ft.toFixed(1)} ft`, description: `${tag}. About ${f.properties.len_ft} ft of road under water.`, class: 'Shape', stroke: f.properties.max_ft >= 2 ? '#E0352B' : '#F08A24', 'stroke-width': 5}})),
+    scen.crossings.features.filter(f => xingOK(f.properties)).map(f => ({type: 'Feature', geometry: f.geometry, properties: {title: `${f.properties.road || 'Road'} crossing: ${f.properties.overtop_ft.toFixed(1)} ft over`, description: `${f.properties.kind} ${f.properties.id} over ${f.properties.stream}. ${tag}`, class: 'Marker', 'marker-color': f.properties.overtop_ft > 1 ? 'E0352B' : 'F08A24', 'marker-symbol': 'danger'}})));
+  download(`Brandywine_${scen.meta.id}_SARTopo.geojson`, JSON.stringify({type: 'FeatureCollection', features: feats}), 'application/geo+json');
 };
 $('btnCsv').onclick = () => {
-  if (!scen) return;
-  const rows = [['road','max_depth_ft','approx_length_ft','evac_route','major_road','owner','lat','lon','storm']];
-  scen.roads.features.filter(f=>roadOK(f.properties)).sort((a,b)=>b.properties.max_ft-a.properties.max_ft).forEach(f=>{ const p=f.properties, c=f.geometry.coordinates[Math.floor(f.geometry.coordinates.length/2)];
-    rows.push([p.name, p.max_ft, p.len_ft, p.evac?'yes':'', p.major?'yes':'', p.owner||'', c[1], c[0], scen.meta.name]); });
-  download(`UpperProvidence_${scen.meta.id.replace('+','_with_')}_road_closures.csv`, rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n'), 'text/csv');
+  if (!scen) return; const rows = [['road', 'max_depth_ft', 'approx_length_ft', 'evac_route', 'main_road', 'owner', 'lat', 'lon', 'storm']];
+  scen.roads.features.filter(f => roadOK(f.properties)).sort((a, b) => b.properties.max_ft - a.properties.max_ft).forEach(f => { const p = f.properties, c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
+    rows.push([p.name, p.max_ft, p.len_ft, p.evac ? 'yes' : '', p.major ? 'yes' : '', p.owner || '', c[1], c[0], scen.meta.name]); });
+  download(`Brandywine_${scen.meta.id}_road_closures.csv`, rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 };
 
 // ------------------------------------------------------------------ tooltips
 const tip = $('tip');
-document.addEventListener('mouseover', e=>{ const t=e.target.closest('[data-tip]'); if(!t) return; tip.textContent=t.dataset.tip; tip.style.display='block'; const r=t.getBoundingClientRect(); tip.style.left=Math.min(r.left, window.innerWidth-310)+'px'; tip.style.top=(r.bottom+6)+'px'; });
-document.addEventListener('mouseout', e=>{ if (e.target.closest('[data-tip]')) tip.style.display='none'; });
+document.addEventListener('mouseover', e => { const t = e.target.closest('[data-tip]'); if (!t) return; tip.textContent = t.dataset.tip; tip.style.display = 'block'; const r = t.getBoundingClientRect(); tip.style.left = Math.min(r.left, innerWidth - 310) + 'px'; tip.style.top = (r.bottom + 6) + 'px'; });
+document.addEventListener('mouseout', e => { if (e.target.closest('[data-tip]')) tip.style.display = 'none'; });
+document.addEventListener('click', e => { const t = e.target.closest('[data-tip]'); if (t) { tip.textContent = t.dataset.tip; tip.style.display = tip.style.display === 'block' ? 'none' : 'block'; const r = t.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(r.left, innerWidth - 310)) + 'px'; tip.style.top = (r.bottom + 6) + 'px'; } });
 
 // ------------------------------------------------------------------ refresh cycle
 async function refreshAll() {
-  setUpdated('Updating live data…');
-  radarNow.redraw && radarNow.redraw();
-  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadRiverForecasts(), loadTownshipGauges()]);
+  $('btnRefresh').classList.add('spin'); $('updated').textContent = 'Updating…';
+  RADAR.forEach((f, i) => { const s = map.getSource('radar' + i); if (s) s.setTiles([IEM + f + '/{z}/{x}/{y}.png?_=' + Date.now()]); });
+  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]);
+  renderNowGauges(); renderGaugePick();
   computeStatus();
-  if ($('autoMatch').checked || !scen) await applyScenarioChoice();
-  setUpdated('Updated ' + new Date().toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) + ' · refreshes every 5 min');
+  if ($('autoMatch').checked || !scen) await applyAuto();
+  $('btnRefresh').classList.remove('spin');
+  $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 }
 $('btnRefresh').onclick = refreshAll;
 
-fillScenarioSelect();
-buildPanel();
-refreshAll();
-setInterval(()=> { refreshAll(); if (loopOn) loopFrames.forEach(l=>l.redraw()); }, 5*60*1000);
+map.on('load', () => {
+  addLayers(); setBase('Imagery'); buildPanel(); wire(); setView('critical'); renderStorms();
+  map.fitBounds(SITE.fit, {padding: isPhone() ? 10 : 40, duration: 0});
+  document.querySelectorAll('.maplibregl-ctrl-attrib').forEach(a => a.classList.remove('maplibregl-compact-show'));
+  refreshAll();
+  setInterval(refreshAll, 5 * 60 * 1000);
+});
 })();

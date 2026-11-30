@@ -2,137 +2,164 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Upper Providence River Flood Watch</title>
+<meta name="description" content="Live river levels, township gauges and modeled flood maps for Upper Providence Township, Montgomery County, PA.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="theme-color" content="#0b3d91">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<meta name="theme-color" content="#13263a">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261118b">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261130a">
 </head>
 <body>
 <div id="app">
-  <aside id="side">
-    <header class="brand">
-      <div>
-        <div class="title">Upper Providence River Flood Watch</div>
-        <div class="sub">Schuylkill River · Perkiomen Creek · Montgomery County, PA</div>
+  <aside id="side" aria-label="Flood Watch panel">
+    <header class="top">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 21c4 0 4-3 8.3-3s4.4 3 8.6 3 4.3-3 8.1-3" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M3 27c4 0 4-3 8.3-3s4.4 3 8.6 3 4.3-3 8.1-3" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" opacity=".5"/><path d="M16 3v12M11 8h10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        <div>
+          <h1>Upper Providence River Flood Watch</h1>
+          <span class="sub">Schuylkill River and Perkiomen Creek · Montgomery County, PA</span>
+        </div>
       </div>
-      <button id="btnRefresh" class="ghost" title="Reload all live data">↻ Refresh</button>
+      <button id="btnRefresh" class="icon-btn" title="Reload live data" aria-label="Reload live data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </header>
-    <div class="updated" id="updated">Loading live data…</div>
 
-    <section class="card status" id="statusCard">
-      <div class="status-row">
-        <div class="level" id="level">—</div>
-        <div class="level-text">
-          <div class="level-title" id="levelTitle">Checking conditions…</div>
-          <div class="level-why" id="levelWhy"></div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="now" aria-selected="true">Conditions</button>
+      <button role="tab" data-tab="flood" aria-selected="false">Flood maps</button>
+      <button role="tab" data-tab="gauges" aria-selected="false">River gauges</button>
+    </nav>
+
+    <div class="scroll" id="scroll">
+      <!-- CONDITIONS -->
+      <section class="pane" id="pane-now" role="tabpanel">
+        <div class="status" id="statusCard">
+          <div class="status-top"><span class="pill" id="level">Checking</span><span class="updated" id="updated">Loading live data…</span></div>
+          <div class="status-title" id="levelTitle">Checking conditions…</div>
+          <p class="status-why" id="levelWhy"></p>
+          <div id="alerts"></div>
         </div>
-      </div>
-      <div id="alerts"></div>
-    </section>
 
-    <section class="card">
-      <h2>Rivers <span class="help" data-tip="Live stage and NWS forecast crest at the three river forecast points that bracket the township. Flows are from the NWS forecast, or estimated from stage with a rating fitted to USGS peak records.">?</span></h2>
-      <div id="riverBox" class="list"><div class="fine">Loading river forecasts…</div></div>
-    </section>
+        <h2 class="h">River gauges <span class="hint">NWS and township</span></h2>
+        <div class="glist" id="nowGauges"><div class="muted">Loading gauges…</div></div>
 
-    <section class="card">
-      <h2>Rain <span class="help" data-tip="Past rain is radar-estimated (NOAA MRMS via Iowa Environmental Mesonet). Forecast rain is the NWS Weather Prediction Center forecast (6 hr to 7 days) at the center of the model area. 'About a N-year storm' compares the amount to NOAA Atlas 14 for this location.">?</span></h2>
-      <div class="rain-grid">
-        <div class="rain-col">
-          <div class="rain-head">Past</div>
-          <div class="rain" id="past1"><span class="v">–</span><span class="l">last 24 hr</span></div>
-          <div class="rain" id="past3"><span class="v">–</span><span class="l">last 3 days</span></div>
-          <div class="rain" id="past7"><span class="v">–</span><span class="l">last 7 days</span></div>
+        <h2 class="h">Rain <button class="info" data-tip="Past rain is radar-estimated (NOAA MRMS via Iowa Environmental Mesonet). Forecast rain is the NWS Weather Prediction Center forecast at the center of the watershed. The storm size compares the amount with NOAA Atlas 14 for this location." aria-label="About the rain numbers">i</button></h2>
+        <div class="rain">
+          <div class="rain-col">
+            <div class="rain-h">Fallen</div>
+            <div class="rrow" id="past1"><span class="l">Last 24 hr</span><span class="v">–</span></div>
+            <div class="rrow" id="past3"><span class="l">Last 3 days</span><span class="v">–</span></div>
+            <div class="rrow" id="past7"><span class="l">Last 7 days</span><span class="v">–</span></div>
+          </div>
+          <div class="rain-col">
+            <div class="rain-h">Forecast</div>
+            <div class="rrow" id="qpf6"><span class="l">Next 6 hr</span><span class="v">–</span><span class="rp"></span></div>
+            <div class="rrow" id="qpf24"><span class="l">Next 24 hr</span><span class="v">–</span><span class="rp"></span></div>
+            <div class="rrow" id="qpf72"><span class="l">Next 3 days</span><span class="v">–</span><span class="rp"></span></div>
+            <div class="rrow" id="qpf168"><span class="l">Next 7 days</span><span class="v">–</span><span class="rp"></span></div>
+          </div>
         </div>
-        <div class="rain-col">
-          <div class="rain-head">Forecast</div>
-          <div class="rain" id="qpf6"><span class="v">–</span><span class="l">next 6 hr</span><span class="rp"></span></div>
-          <div class="rain" id="qpf24"><span class="v">–</span><span class="l">next 24 hr</span><span class="rp"></span></div>
-          <div class="rain" id="qpf72"><span class="v">–</span><span class="l">next 3 days</span><span class="rp"></span></div>
-          <div class="rain" id="qpf120"><span class="v">–</span><span class="l">next 5 days</span><span class="rp"></span></div>
-          <div class="rain" id="qpf168"><span class="v">–</span><span class="l">next 7 days</span><span class="rp"></span></div>
+        <p class="fine" id="qpfIssued"></p>
+        <div class="chips">
+          <button class="chip" data-quick="radar">Show radar</button>
+          <button class="chip" data-quick="loop">Radar loop</button>
+          <button class="chip" data-quick="qpf">Forecast rain map</button>
+          <button class="chip" data-quick="past">Rain that fell</button>
         </div>
-      </div>
-      <div class="fine" id="qpfIssued"></div>
-    </section>
+      </section>
 
-    <section class="card">
-      <h2>Flood map <span class="help" data-tip="Flood depths come from the HEC-RAS 2D model of the Schuylkill River and Perkiomen Creek through Upper Providence (lidar terrain with estimated river channels; culverts inferred from lidar). 'Match' picks the modeled river level at or above the NWS forecast crest at Pottstown and Graterford.">?</span></h2>
-      <label class="row"><input type="checkbox" id="autoMatch" checked> Match the NWS river and rain forecasts automatically</label>
-      <div class="fine" style="margin-top:6px">River flood (drawn on top)</div>
-      <select id="scenarioSel"></select>
-      <div class="fine" style="margin-top:6px">Local storm (rain on the township)</div>
-      <select id="localSel"></select>
-      <div class="scen-note" id="scenNote"></div>
-      <div class="seg" id="viewSeg"><button data-view="critical" class="on">Critical only</button><button data-view="all">Everything</button></div>
-      <div class="fine" id="viewNote" style="margin:4px 0 10px">Showing only roads with 2 ft+ of water over 150 ft+ (main roads: 1 ft+ over 50 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, and flooding 1 ft+ deep.</div>
-      <div class="kpis">
-        <div class="kpi" data-tab="roads"><div class="n" id="kRoads">–</div><div class="t" id="kRoadsT">roads with 2 ft+ of water (main roads 1 ft+)</div></div>
-        <div class="kpi" data-tab="crossings"><div class="n" id="kX">–</div><div class="t" id="kXT">culverts / bridges with 1 ft+ over the road</div></div>
-        <div class="kpi" data-tab="buildings"><div class="n" id="kB">–</div><div class="t" id="kBT">buildings with 3 ft+ water alongside</div></div>
-        <div class="kpi"><div class="n" id="kA">–</div><div class="t" id="kAT">acres under 1 ft+ of water</div></div>
-      </div>
-    </section>
+      <!-- FLOOD MAPS -->
+      <section class="pane" id="pane-flood" role="tabpanel" hidden>
+        <label class="switch"><input type="checkbox" id="autoMatch" checked><span class="track"></span><span>Follow the NWS river and rain forecasts</span></label>
+        <p class="note" id="scenNote"></p>
+        <div class="storms" id="storms" role="radiogroup" aria-label="Modeled storm"></div>
 
-    <section class="card">
-      <h2>Where to look first</h2>
-      <div class="tabs" id="tabs">
-        <button data-tab="roads" class="on">Roads</button>
-        <button data-tab="crossings">Crossings</button>
-        <button data-tab="buildings">Buildings</button>
-        <button data-tab="gauges">Gauges</button>
-      </div>
-      <div id="list" class="list"></div>
-    </section>
+        <div class="seg" id="viewSeg" role="group" aria-label="What to show">
+          <button data-view="critical" class="on">Critical only</button>
+          <button data-view="all">Everything</button>
+        </div>
+        <p class="fine" id="viewNote"></p>
 
-    <section class="card">
-      <h2>Share &amp; export</h2>
-      <div class="btns">
-        <button id="btnSar">Flood map for SARTopo / CalTopo</button>
-        <button id="btnCsv">Road closure list (CSV)</button>
-      </div>
-      <div class="fine">The SARTopo file is GeoJSON: in SARTopo choose <b>Import</b> and pick the file. It holds the flood outline (1 ft+), plus the flooded roads and overtopped crossings in the current view.</div>
-    </section>
+        <div class="kpis">
+          <button class="kpi" data-list="roads"><b id="kRoads">–</b><span id="kRoadsT">roads</span></button>
+          <button class="kpi" data-list="crossings"><b id="kX">–</b><span id="kXT">crossings</span></button>
+          <button class="kpi" data-list="buildings"><b id="kB">–</b><span id="kBT">buildings</span></button>
+          <div class="kpi"><b id="kA">–</b><span id="kAT">acres</span></div>
+        </div>
 
-    <section class="card about">
-      <h2>About this map</h2>
-      <p>Built from a HEC-RAS 7 2D model (27.7 sq mi, about 117,000 cells) of the Schuylkill River, Perkiomen Creek and the local streams of Upper Providence Township, on 1-meter USGS lidar with estimated river channels, 281 lidar-inferred culverts and bridges, DVRPC land cover and NRCS soils. River levels are calibrated to within about 1 ft of FEMA 1% flood elevations on average.</p>
-      <p><b>Limits:</b> culvert sizes were inferred, not surveyed, and storm sewers are not modeled, so local-storm street ponding is overstated. Flood maps show likely problem areas. They do not predict exact depths. Always confirm conditions in the field.</p>
-      <p class="fine">Live data: NWS (api.weather.gov, WPC QPF), NOAA MRMS and NEXRAD via Iowa Environmental Mesonet, USGS Water Data, NOAA NWPS, FEMA NFHL.</p>
-    </section>
+        <h2 class="h">Where to look first</h2>
+        <div class="seg small" id="listSeg">
+          <button data-list="roads" class="on">Roads</button>
+          <button data-list="crossings">Crossings</button>
+          <button data-list="buildings">Buildings</button>
+        </div>
+        <div id="list" class="list"></div>
+
+        <h2 class="h">Share and export</h2>
+        <div class="btnrow">
+          <button class="btn" id="btnSar">Flood map for SARTopo</button>
+          <button class="btn" id="btnCsv">Road closures (CSV)</button>
+        </div>
+        <p class="fine">The SARTopo / CalTopo file is GeoJSON (choose Import). It holds the 1 ft+ flood outline plus the flooded roads and crossings shown.</p>
+      </section>
+
+      <!-- RIVER GAUGES -->
+      <section class="pane" id="pane-gauges" role="tabpanel" hidden>
+        <p class="lede">See how far the Schuylkill and Perkiomen spread at each NWS flood level, for the whole township or at one gauge, where a slider lets you try any river level. Township gauges show the level at the bridges.</p>
+        <div class="gpick" id="gpick"></div>
+        <div id="gdetail"></div>
+      </section>
+
+      <footer class="about">
+        <details>
+          <summary>About this dashboard</summary>
+          <p>Flood maps come from a HEC-RAS 7 2D model (27.7 sq mi, about 117,000 cells) of the Schuylkill River, Perkiomen Creek and the local streams of Upper Providence Township, on 1-meter USGS lidar with estimated river channels, 281 lidar-inferred culverts and bridges, DVRPC land cover and NRCS soils. River levels are within about 1 ft of FEMA 1% flood elevations on average, and within half a foot of the township's 10- and 100-year levels at the Arcola Road gauge.</p>
+          <p>River floods are a ladder of steady flows on both rivers (bankfull to 500-year, plus Ida 2021 and Agnes 1972); local storms are rain falling on the township. With "Follow the forecasts" on, the river layer is the closest modeled level at or above the NWS forecast crest at Pottstown and Graterford, raised if a township gauge reads higher.</p>
+          <p>The flood-level maps convert each NWS flood stage to a flow with the NWS rating and place it on the river ladder. Township gauge datums come from the gauges' own NAVD88 elevations.</p>
+          <p>Culvert sizes were inferred, not surveyed, and storm sewers are not modeled, so local-storm street ponding is overstated. Flood maps show likely problem areas, not exact depths. Always confirm conditions in the field.</p>
+          <p>Live data: NWS (api.weather.gov, WPC rain forecast), NOAA MRMS and NEXRAD via Iowa Environmental Mesonet, USGS Water Data, NOAA National Water Prediction Service, Upper Providence Township gauges (Konect GDS), FEMA NFHL. 3D buildings: OpenFreeMap / OpenStreetMap.</p>
+          <p class="fine">Not engineering work: not sealed by a licensed Professional Engineer, not a regulatory flood map, and not reviewed or endorsed by any agency. Provided as is.</p>
+        </details>
+      </footer>
+    </div>
   </aside>
 
   <main id="mapWrap">
-    <div id="map"></div>
+    <div id="map" role="region" aria-label="Map"></div>
 
-    <div id="layerPanel" class="panel">
-      <div class="panel-head"><span>Map layers</span><button id="lpToggle" class="ghost small">–</button></div>
+    <div class="mapbar">
+      <button id="btn3d" class="mbtn" aria-pressed="false" title="Tilt the map and show 3D buildings">3D</button>
+      <button id="btnLayers" class="mbtn" aria-expanded="false" aria-controls="layerPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Layers</span></button>
+    </div>
+    <div id="layerPanel" class="sheet" hidden>
+      <div class="sheet-h"><span>Map layers</span><button class="x" id="lpClose" aria-label="Close layers">×</button></div>
       <div id="layerBody"></div>
     </div>
 
-    <div id="legend" class="panel"></div>
-
-    <div id="loopBar" class="panel hidden">
-      <button id="loopPlay" class="small">❚❚</button>
-      <input type="range" id="loopSlider" min="0" max="10" value="10">
-      <span id="loopLabel" class="mono">now</span>
+    <div class="dl">
+      <button id="btnDl" class="mbtn" aria-expanded="false" aria-controls="dlPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Model downloads</span></button>
+      <div id="dlPanel" class="sheet up" hidden></div>
     </div>
 
-    <button id="sideToggle" class="fab" title="Show / hide side panel">☰</button>
+    <div id="legend"></div>
+
+    <div id="loopBar" class="loopbar" hidden>
+      <button id="loopPlay" aria-label="Pause radar loop">❚❚</button>
+      <input type="range" id="loopSlider" min="0" max="10" value="10" aria-label="Radar frame">
+      <span id="loopLabel">now</span>
+    </div>
+    <div id="mapMsg" class="mapmsg" hidden></div>
   </main>
 </div>
-<div id="tip" class="tip"></div>
+<div id="tip" class="tip" role="tooltip"></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script>window.SITE={"name": "Upper Providence River Flood Watch", "v": "20261130a", "fit": [[-75.565, 40.105], [-75.43, 40.235]], "center": [-75.49, 40.17], "zoom": 12.3, "gaugeBbox": [-75.7, 40.08, -75.33, 40.3], "gaugeOrder": ["PTNP1", "GRAP1"], "gaugeMaps": "data/gauges/gauges.json", "watershed": "data/gauges/watershed.json", "wsLabel": "Whole township", "wsNote": "The Schuylkill takes the Pottstown gauge and the Perkiomen takes the Graterford gauge.", "atlas": null, "referenceStorm": null, "river": {"label": "River flood", "localLabel": "Rain on the township", "points": {"PTNP1": {"key": "qS", "scale": 1.02, "short": "Schuylkill at Pottstown"}, "GRAP1": {"key": "qP", "scale": 1, "short": "Perkiomen at Graterford"}}, "bankfull": {"qS": 12000, "qP": 6000}, "bankfullId": "riv_q12k"}, "township": {"model": "data/township_gauges_model.json", "live": "data/live/township_gauges.json"}, "downloads": {"release": "", "blurb": "HEC-RAS 7 project for Upper Providence Township, with the build scripts and hydrology.", "files": [["https://github.com/scott-jeffers/upper-providence-model/tree/main/Model/UpperProvidence", "HEC-RAS project files", "GitHub folder"], ["https://github.com/scott-jeffers/upper-providence-model/archive/refs/heads/main.zip", "Whole repository", "zip, about 40 MB"]], "notes": null, "readme": "https://github.com/scott-jeffers/upper-providence-model/blob/main/README_model.md", "license": null}};</script>
 <script src="data/model_layers.js"></script>
-<script src="data/fema_zones.js"></script>
-<script src="data/scenarios/index.js"></script>
-<script src="app.js?v=20261128c"></script>
+<script src="data/scenarios/index.js?v=20261130a"></script>
+<script src="app.js?v=20261130a"></script>
 </body>
 </html>
