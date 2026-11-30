@@ -552,7 +552,9 @@ function updateKPIs() {
     const b = scen.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]);
     const m = 40075016.686 * Math.cos(((b[0][0] + b[1][0]) / 2) * Math.PI / 180);   // metres per mercator unit at this latitude
     const px = ((ne.x - sw.x) * m / vals.w) * ((sw.y - ne.y) * m / vals.h) * 10.7639;
-    $('kA').textContent = Math.round(n * px / 43560).toLocaleString();
+    // a single storm carries its acreage from the full-detail model grids; the display grid widens narrow streams
+    const st = !(scR && scL) && TH().depth === 0.5 && scen.stats && scen.stats.flooded_acres_0p5ft;
+    $('kA').textContent = Math.round(st || n * px / 43560).toLocaleString();
   }
   const t = TH(), h = v => v === 0.5 ? '½' : v === 1.5 ? '1½' : String(v);
   $('kRoadsT').textContent = `roads with ${h(t.road)} ft+ of water`; $('kXT').textContent = `crossings with ${h(t.xing)} ft+ over the road`;
