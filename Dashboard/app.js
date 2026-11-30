@@ -119,7 +119,8 @@ function addLayers() {
   S('femaLo', SITE.femaWide ? {type: 'image', url: SITE.femaWide.img, coordinates: SITE.femaWide.coords} : rast(exportTiles(NFHL, 28, 4), {tileSize: 512, attribution: 'FEMA NFHL', maxzoom: 13}));
   S('past1h', rast(IEM + 'q2-n1p-900913/{z}/{x}/{y}.png')); S('past24h', rast(IEM + 'q2-p24h-900913/{z}/{x}/{y}.png')); S('past72h', rast(IEM + 'q2-p72h-900913/{z}/{x}/{y}.png'));
   S('qpf', rast(exportTiles(QPF, 7), {tileSize: 512, attribution: 'NWS WPC'}));
-  FLOOD_LAYERS.forEach(id => S(id, {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])}));
+  IMG_LAYERS.forEach(id => S(id, {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])}));
+  S('floodT', {type: 'raster', tiles: ['fwd://none/{z}/{x}/{y}'], tileSize: 256, maxzoom: 16});
   S('fcat', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('wshed', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('wshed2', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
@@ -130,11 +131,14 @@ function addLayers() {
   const hidden = {visibility: 'none'};
   ['past1h', 'past24h', 'past72h'].forEach(k => L({id: k, type: 'raster', source: k, layout: hidden, paint: {'raster-opacity': .7}}));
   L({id: 'qpf', type: 'raster', source: 'qpf', layout: hidden, paint: {'raster-opacity': .62}});
-  FLOOD_LAYERS.forEach(id => L({id, type: 'raster', source: id, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}));
+  IMG_LAYERS.forEach(id => L({id, type: 'raster', source: id, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}));
+  L({id: 'floodT', type: 'raster', source: 'floodT', paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'femaLo', type: 'raster', source: 'femaLo', maxzoom: 13, layout: hidden, paint: {'raster-opacity': .45, 'raster-fade-duration': 0}});
   L({id: 'fema', type: 'raster', source: 'fema', minzoom: 13, layout: hidden, paint: {'raster-opacity': .6}});
   L({id: 'wshed2', type: 'raster', source: 'wshed2', maxzoom: 12.5, layout: hidden, paint: {'raster-opacity': .9, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'wshed', type: 'raster', source: 'wshed', minzoom: 12.5, layout: hidden, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
+  S('wshedT', {type: 'raster', tiles: ['wsl://none/{z}/{x}/{y}.png?l=0'], tileSize: 256, maxzoom: 16});
+  L({id: 'wshedT', type: 'raster', source: 'wshedT', layout: hidden, paint: {'raster-opacity': .85, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'fcat', type: 'raster', source: 'fcat', layout: hidden, paint: {'raster-opacity': .82, 'raster-fade-duration': 0, 'raster-resampling': 'nearest'}});
   L({id: 'r-imgRoads', type: 'raster', source: 'imgRoads', paint: {'raster-opacity': .9}});
   L({id: 'r-imgLabels', type: 'raster', source: 'imgLabels'});
@@ -247,7 +251,7 @@ function applyVis() {
   if (!map.getLayer('flood')) return; updateBanner();
   vis(FLOOD_LAYERS, !!state.flood && allowed('flood')); vis(['roads', 'roads-case'], !!state.roads && allowed('roads')); vis('xings', !!state.xings && allowed('xings'));
   const b = !!state.bldg && allowed('bldg'); vis(['bpts', 'bpts2'], b); vis('bfp', b && !is3d); vis('bfp3d', b && is3d);
-  vis(['fcat', 'reach'], !!state.fcat && allowed('fcat')); vis(['wshed', 'wshed2'], !!state.fcat && allowed('wshed'));
+  vis(['fcat', 'reach'], !!state.fcat && allowed('fcat')); const wsOn = !!state.fcat && allowed('wshed'), wsT = !!(WS && WS.tiles); vis(['wshed', 'wshed2'], wsOn && !wsT); vis('wshedT', wsOn && wsT);
 }
 function toggle(id, on) {
   const d = LAYERS.find(x => x.id === id); if (!d || on === !!state[id]) return;
@@ -355,7 +359,7 @@ function setTab(t) {
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 
 // ------------------------------------------------------------------ flood scenarios
-const VIEWS = {critical: {road: 2.0, roadLen: 150, mainRoad: 1.0, xing: 1.0, bldg: 3.0, depth: 0.5}, all: {road: 1.0, roadLen: 50, mainRoad: 1.0, xing: 0.5, bldg: 1.5, depth: 0.5}};
+const VIEWS = {critical: {road: 2.0, roadLen: 150, mainRoad: 1.0, xing: 1.0, bldg: 3.0, depth: 0.25}, all: {road: 1.0, roadLen: 50, mainRoad: 1.0, xing: 0.5, bldg: 1.5, depth: 0.25}};
 let view = 'critical'; const TH = () => VIEWS[view];
 const roadOK = p => (p.max_ft >= TH().road && p.len_ft >= TH().roadLen) || ((p.evac || p.major) && p.max_ft >= TH().mainRoad && p.len_ft >= 50);
 const xingOK = p => p.overtop_ft >= TH().xing && p.overtop_ft > 0 && !!(p.road && String(p.road).trim());
@@ -383,7 +387,71 @@ const sameGrid = (a, b) => a && b && a.w === b.w && a.h === b.h;
 // pixels, so narrow streams flickered out when zoomed out. In an overview each pixel takes the deepest water in its
 // block for its color and the share of the block that is wet for its opacity, so thin channels stay visible without
 // being drawn wider than they are. Same data and the same 0.5 ft rule at every size.
-const FLOOD_LAYERS = ['flood', 'flood3', 'flood9', 'floodR', 'floodR3', 'floodR9'];
+const IMG_LAYERS = ['flood', 'flood3', 'flood9', 'floodR', 'floodR3', 'floodR9'], FLOOD_LAYERS = IMG_LAYERS.concat('floodT');
+// ---- tiled flood maps: storms with a "tiles" folder are drawn from z10-z16 depth tiles (R,G = depth x100 ft,
+// B = wet share, A = wet) and coloured here, so the full-detail map loads only for what is on screen.
+const EMPTY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4XmNgYGBgAAAABQABGWkDzwAAAABJRU5ErkJggg=='), c => c.charCodeAt(0)).buffer;
+let tileBase = null, tileHave = null;   // tileHave: set of 'z/x/y' that exist (from tiles.json), so missing tiles are never requested
+const tileThr = () => TH().depth;
+// flood-level tiles: R = first NWS level that wets the pixel (1 action .. 5 record), G = governing gauge; recoloured
+// here with each gauge's limit, so 'Now' / 'NWS forecast' / one level just re-filter the same tiles
+let wsHave = null;
+maplibregl.addProtocol('wsl', async (params, abort) => {
+  const m = params.url.match(/^wsl:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)\.png\?l=([\d,]+)/);
+  if (!m || m[1] === 'none') return {data: EMPTY_PNG};
+  if (!wsHave) wsHave = await fetch(m[1] + '/tiles.json?v=' + SITE.v).then(r => r.json()).then(j => new Set(j.have)).catch(() => new Set());
+  if (!wsHave.has(`${m[2]}/${m[3]}/${m[4]}`)) return {data: EMPTY_PNG};
+  const r = await fetch(`${m[1]}/${m[2]}/${m[3]}/${m[4]}.png?v=${SITE.v}`, {signal: abort.signal}).catch(() => null);
+  if (!r || !r.ok) return {data: EMPTY_PNG};
+  const lim = m[5].split(',').map(Number);
+  const bm = await createImageBitmap(await r.blob(), {colorSpaceConversion: 'none', premultiplyAlpha: 'none'});
+  const c = new OffscreenCanvas(bm.width, bm.height), x = c.getContext('2d'); x.drawImage(bm, 0, 0);
+  const img = x.getImageData(0, 0, bm.width, bm.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const L = d[i], z = d[i + 1];
+    if (!d[i + 3] || !L || L > 5 || z > 4 || L > lim[z]) { d[i + 3] = 0; continue; }
+    const col = WS_RGB[L]; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 215;
+  }
+  x.putImageData(img, 0, 0);
+  return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+});
+maplibregl.addProtocol('fwd', async (params, abort) => {
+  const m = params.url.match(/^fwd:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)\.png\?t=([\d.]+)/);
+  if (!m || m[1] === 'none' || (tileHave && !tileHave.has(`${m[2]}/${m[3]}/${m[4]}`))) return {data: EMPTY_PNG};
+  const r = await fetch(`${m[1]}/${m[2]}/${m[3]}/${m[4]}.png`, {signal: abort.signal}).catch(() => null);
+  if (!r || !r.ok) return {data: EMPTY_PNG};
+  const bm = await createImageBitmap(await r.blob(), {colorSpaceConversion: 'none', premultiplyAlpha: 'none'});
+  const c = new OffscreenCanvas(bm.width, bm.height), x = c.getContext('2d'); x.drawImage(bm, 0, 0);
+  const img = x.getImageData(0, 0, bm.width, bm.height), d = img.data, thr = +m[5], z = +m[2];
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue; const ft = (d[i] * 256 + d[i + 1]) / 100;
+    let col = null; if (ft >= thr) for (const [bb, cc] of BINS) if (ft >= bb) col = cc;
+    if (!col) { d[i + 3] = 0; continue; }
+    const share = z >= 16 ? 1 : Math.min(1, 0.35 + 1.3 * d[i + 2] / 255);
+    d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = Math.round(col[3] * share);
+  }
+  x.putImageData(img, 0, 0);
+  return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+});
+const tileIdx = {};
+async function setTiled(base) {
+  if (base && !(base in tileIdx)) tileIdx[base] = await fetch(base + '/tiles.json').then(r => r.json()).then(j => new Set(j.have)).catch(() => null);
+  tileBase = base; tileHave = base ? tileIdx[base] : null; const src = map.getSource('floodT'); if (!src) return;
+  src.setTiles([base ? `fwd://${base}/{z}/{x}/{y}.png?t=${tileThr()}` : 'fwd://none/{z}/{x}/{y}.png?t=0']);
+}
+const tileCache = {};
+async function tileDepthAt(lng, lat) {
+  const n = 2 ** 16, x = (lng + 180) / 360 * n, s = Math.sin(lat * Math.PI / 180), y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n;
+  const tx = Math.floor(x), ty = Math.floor(y), key = `${tileBase}/${tx}/${ty}`;
+  if (tileHave && !tileHave.has(`16/${tx}/${ty}`)) return 0;
+  if (!(key in tileCache)) {
+    tileCache[key] = await fetch(`${tileBase}/16/${tx}/${ty}.png`).then(r => r.ok ? r.blob() : null).then(b => b ? createImageBitmap(b, {colorSpaceConversion: 'none', premultiplyAlpha: 'none'}) : null).then(bm => {
+      if (!bm) return null; const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, 256, 256).data; }).catch(() => null);
+  }
+  const d = tileCache[key]; if (!d) return 0;
+  const i = (Math.floor((y - ty) * 256) * 256 + Math.floor((x - tx) * 256)) * 4;
+  return d[i + 3] ? (d[i] * 256 + d[i + 1]) / 100 : 0;
+}
 function paintLevels(sc, v, mask) {
   if (!sc || !v) return null;
   const k = sc.value_scale, thr = TH().depth, ft = new Float32Array(v.w * v.h);
@@ -434,7 +502,9 @@ function mergeScen(r, l) {
 }
 const NOWHERE = corners([[39.9, -75.8], [40, -75.7]]);
 function drawScenario() {
-  setFlood('flood', scL, scL ? paintLevels(scL, vL, sameGrid(vR, vL) ? vR : null) : null);
+  const cL = CAT.find(c => c.id === selL), tl = cL && cL.tiles && !scR ? cL.tiles : null;
+  setTiled(tl);
+  setFlood('flood', scL, scL && !tl ? paintLevels(scL, vL, sameGrid(vR, vL) ? vR : null) : null);
   setFlood('floodR', scR, scR ? paintLevels(scR, vR) : null);
   const f = (fc, ok) => ({type: 'FeatureCollection', features: scen ? fc.features.filter(z => ok(z.properties)) : []});
   map.getSource('roads').setData(scen ? f(scen.roads, roadOK) : EMPTY);
@@ -530,12 +600,13 @@ async function applyAuto() { if (!$('autoMatch').checked) return; const m = matc
 $('autoMatch').onchange = applyAuto;
 function setView(v) {
   view = v; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
-  $('viewNote').textContent = v === 'critical' ? 'Roads with 2 ft+ of water over 150 ft+ (main roads 1 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, flooding 0.5 ft+ deep.'
-    : 'Roads with 1 ft+ over 50 ft+, crossings with ½ ft+ over the road, buildings with 1½ ft+ alongside, flooding ½ ft+ deep.';
+  $('viewNote').textContent = v === 'critical' ? 'Roads with 2 ft+ of water over 150 ft+ (main roads 1 ft+), crossings with 1 ft+ over the road, buildings with 3 ft+ alongside, flooding ¼ ft+ deep.'
+    : 'Roads with 1 ft+ over 50 ft+, crossings with ½ ft+ over the road, buildings with 1½ ft+ alongside, flooding ¼ ft+ deep.';
   drawScenario();
 }
 document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => setView(b.dataset.view));
-function depthAt(lng, lat) {
+async function depthAt(lng, lat) {
+  if (tileBase) return tileDepthAt(lng, lat);
   if (!scen || !vals) return null;
   const b = scen.bounds, P = maplibregl.MercatorCoordinate, sw = P.fromLngLat([b[0][1], b[0][0]]), ne = P.fromLngLat([b[1][1], b[1][0]]), p = P.fromLngLat([lng, lat]);
   const fx = (p.x - sw.x) / (ne.x - sw.x), fy = (p.y - ne.y) / (sw.y - ne.y);
@@ -553,12 +624,12 @@ function updateKPIs() {
     const m = 40075016.686 * Math.cos(((b[0][0] + b[1][0]) / 2) * Math.PI / 180);   // metres per mercator unit at this latitude
     const px = ((ne.x - sw.x) * m / vals.w) * ((sw.y - ne.y) * m / vals.h) * 10.7639;
     // a single storm carries its acreage from the full-detail model grids; the display grid widens narrow streams
-    const st = !(scR && scL) && TH().depth === 0.5 && scen.stats && scen.stats.flooded_acres_0p5ft;
+    const st = !(scR && scL) && TH().depth === 0.25 && scen.stats && scen.stats.flooded_acres_0p5ft;
     $('kA').textContent = Math.round(st || n * px / 43560).toLocaleString();
   }
   const t = TH(), h = v => v === 0.5 ? '½' : v === 1.5 ? '1½' : String(v);
   $('kRoadsT').textContent = `roads with ${h(t.road)} ft+ of water`; $('kXT').textContent = `crossings with ${h(t.xing)} ft+ over the road`;
-  $('kBT').textContent = `buildings with ${h(t.bldg)} ft+ alongside`; $('kAT').textContent = `acres under ${t.depth >= 1 ? '1' : '½'} ft+`;
+  $('kBT').textContent = `buildings with ${h(t.bldg)} ft+ alongside`; $('kAT').textContent = `acres under ${t.depth >= 1 ? '1' : t.depth >= .5 ? '½' : '¼'} ft+`;
 }
 let listTab = 'roads', listAll = false;
 document.querySelectorAll('[data-list]').forEach(b => b.onclick = () => { listTab = b.dataset.list; listAll = false; if (b.classList.contains('kpi')) toggle({crossings: 'xings', buildings: 'bldg', roads: 'roads'}[listTab], true); document.querySelectorAll('#listSeg button').forEach(x => x.classList.toggle('on', x.dataset.list === listTab)); renderList(); });
@@ -668,6 +739,7 @@ function wsLimit(gi) {
 function drawWs() {
   if (!WS || !wsVals) return;
   const lim = WS.gauges.map((g, i) => wsLimit(i));
+  if (WS.tiles) { const src = map.getSource('wshedT'); if (src) src.setTiles([`wsl://${GBASE}${WS.tiles}/{z}/{x}/{y}.png?l=${lim.join(',')}`]); wsNoteUpd(lim); return; }
   const c = document.createElement('canvas'); c.width = wsVals.w; c.height = wsVals.h;
   const x = c.getContext('2d'), img = x.createImageData(wsVals.w, wsVals.h), d = wsVals.d, o = img.data;
   const K = 4, W2 = Math.ceil(wsVals.w / K), H2 = Math.ceil(wsVals.h / K), low = new Uint8Array(W2 * H2);   // overview: lowest level in each 4x4 block
@@ -678,6 +750,9 @@ function drawWs() {
   const c2 = document.createElement('canvas'); c2.width = W2; c2.height = H2; const x2 = c2.getContext('2d'), im2 = x2.createImageData(W2, H2), o2 = im2.data;
   for (let b = 0; b < low.length; b++) { const L = low[b]; if (!L) continue; const col = WS_RGB[L]; o2[b * 4] = col[0]; o2[b * 4 + 1] = col[1]; o2[b * 4 + 2] = col[2]; o2[b * 4 + 3] = 235; }
   x2.putImageData(im2, 0, 0); map.getSource('wshed2').updateImage({url: c2.toDataURL(), coordinates: corners(WS.bounds)});
+  wsNoteUpd(lim);
+}
+function wsNoteUpd(lim) {
   const n = lim.filter(v => v > 0).length;
   if ($('wsNote')) $('wsNote').innerHTML = wsMode === 'now' ? (n ? `Showing flooding up to each gauge's current level.` : 'Every gauge is below its NWS Action level right now, so nothing is shaded.') :
     wsMode === 'fc' ? (n ? 'Showing flooding up to each gauge’s NWS forecast crest (or its current level where higher).' : 'No gauge is forecast to reach its NWS Action level.') : '';
@@ -939,7 +1014,7 @@ function showTwp(k) { const g = TWP.live.gauges[k]; map.flyTo({center: [g.lon, g
 function wire() {
   const hand = id => { map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', id, () => map.getCanvas().style.cursor = ''); };
   ['gauges', 'twp', 'hwm', 'roads', 'xings', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'rcams', 'tcams'].forEach(hand);
-  map.on('click', e => {
+  map.on('click', async e => {
     const f = map.queryRenderedFeatures(e.point, {layers: ['rcams', 'tcams', 'twp', 'gauges', 'hwm', 'xings', 'roads', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'alerts-f'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none')})[0];
     if (f) {
       const p = f.properties, L = f.layer.id; let h = '';
@@ -973,7 +1048,7 @@ function wire() {
       return;
     }
     if (state.flood && scen) {
-      const d = depthAt(e.lngLat.lng, e.lngLat.lat); if (d == null) return;
+      const d = await depthAt(e.lngLat.lng, e.lngLat.lat); if (d == null) return;
       const txt = d < .25 ? 'Little or no standing water expected here.' : d < .5 ? 'Shallow water. Passable with care.' : d < 1 ? 'Hazardous: can stall cars and knock a person over.' : 'Dangerous: do not enter. Can float vehicles.';
       new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<div class="pp-m">${esc(scen.meta.name)}</div><div class="pp-big">${d.toFixed(1)} ft</div><div>${txt}</div>`).addTo(map);
     }
@@ -1020,7 +1095,7 @@ async function checkAddress(q) {
   // 2. the storm shown on the map
   if (scen && vals) {
     const nm = [selR, selL].map(id => CAT.find(x => x.id === id)).filter(Boolean).map(x => x.short || x.name).join(' + ');
-    const d = depthAt(ll[0], ll[1]); let mx = 0; const p = pixAt(vals, scen.bounds, ll[0], ll[1]);
+    const d = await depthAt(ll[0], ll[1]); let mx = 0; const p = pixAt(vals, scen.bounds, ll[0], ll[1]);
     if (p) { const R = p.r(90); for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const x = p.x + dx, y = p.y + dy; if (x < 0 || y < 0 || x >= vals.w || y >= vals.h || dx * dx + dy * dy > R * R) continue; const v = vals.d[(y * vals.w + x) * 4]; if (v < 250) mx = Math.max(mx, v * scen.value_scale); } }
     if (d != null) rows.push(`<div class="ar"><span class="ak">${esc(nm)}</span><span>${d >= .25 ? `About <b>${d.toFixed(1)} ft</b> of water here.` : 'No standing water here.'}${mx >= .5 && mx > d + .2 ? ` Up to ${mx.toFixed(1)} ft within about 300 ft.` : ''}</span></div>`);
     else rows.push(`<div class="ar"><span class="ak">${esc(nm)}</span><span>Outside the modeled area for this storm.</span></div>`);

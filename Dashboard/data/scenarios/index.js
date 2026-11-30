@@ -10,7 +10,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "Bankfull",
-  "sub": "Schuylkill 12k \u00b7 Perkiomen 6k cfs"
+  "sub": "Schuylkill 12k \u00b7 Perkiomen 6k cfs",
+  "tiles": "data/tiles/riv_q12k"
  },
  {
   "id": "riv_2yr",
@@ -23,7 +24,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "2-year river",
-  "sub": "Schuylkill 21.1k \u00b7 Perkiomen 16.7k cfs"
+  "sub": "Schuylkill 21.1k \u00b7 Perkiomen 16.7k cfs",
+  "tiles": "data/tiles/riv_2yr"
  },
  {
   "id": "riv_5yr",
@@ -36,7 +38,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "5-year river",
-  "sub": "Schuylkill 31.3k \u00b7 Perkiomen 25.6k cfs"
+  "sub": "Schuylkill 31.3k \u00b7 Perkiomen 25.6k cfs",
+  "tiles": "data/tiles/riv_5yr"
  },
  {
   "id": "riv_10yr",
@@ -49,7 +52,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "10-year river",
-  "sub": "Schuylkill 39.2k \u00b7 Perkiomen 32.4k cfs"
+  "sub": "Schuylkill 39.2k \u00b7 Perkiomen 32.4k cfs",
+  "tiles": "data/tiles/riv_10yr"
  },
  {
   "id": "riv_25yr",
@@ -62,7 +66,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "25-year river",
-  "sub": "Schuylkill 50.3k \u00b7 Perkiomen 41.8k cfs"
+  "sub": "Schuylkill 50.3k \u00b7 Perkiomen 41.8k cfs",
+  "tiles": "data/tiles/riv_25yr"
  },
  {
   "id": "riv_50yr",
@@ -75,7 +80,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "50-year river",
-  "sub": "Schuylkill 59.6k \u00b7 Perkiomen 49.5k cfs"
+  "sub": "Schuylkill 59.6k \u00b7 Perkiomen 49.5k cfs",
+  "tiles": "data/tiles/riv_50yr"
  },
  {
   "id": "riv_100yr",
@@ -88,7 +94,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "100-year river",
-  "sub": "Schuylkill 69.7k \u00b7 Perkiomen 57.8k cfs"
+  "sub": "Schuylkill 69.7k \u00b7 Perkiomen 57.8k cfs",
+  "tiles": "data/tiles/riv_100yr"
  },
  {
   "id": "riv_500yr",
@@ -101,7 +108,8 @@ window.SCENARIO_INDEX=[
   "depth_in": null,
   "available": true,
   "short": "500-year river",
-  "sub": "Schuylkill 97.1k \u00b7 Perkiomen 79.8k cfs"
+  "sub": "Schuylkill 97.1k \u00b7 Perkiomen 79.8k cfs",
+  "tiles": "data/tiles/riv_500yr"
  },
  {
   "id": "riv_ida2021",
@@ -115,7 +123,8 @@ window.SCENARIO_INDEX=[
   "available": true,
   "short": "Ida, 2021",
   "sub": "Schuylkill 37k \u00b7 Perkiomen 64k cfs",
-  "event": true
+  "event": true,
+  "tiles": "data/tiles/riv_ida2021"
  },
  {
   "id": "riv_agnes1972",
@@ -129,7 +138,8 @@ window.SCENARIO_INDEX=[
   "available": true,
   "short": "Agnes, 1972",
   "sub": "Schuylkill 98k \u00b7 Perkiomen 36k cfs",
-  "event": true
+  "event": true,
+  "tiles": "data/tiles/riv_agnes1972"
  },
  {
   "id": "rain_10yr_24hr",
@@ -143,7 +153,8 @@ window.SCENARIO_INDEX=[
   "qP": 600,
   "available": true,
   "short": "10-year storm",
-  "sub": "24 hours \u00b7 4.69\" of rain"
+  "sub": "24 hours \u00b7 4.69\" of rain",
+  "tiles": "data/tiles/rain_10yr_24hr"
  },
  {
   "id": "rain_25yr_24hr",
@@ -157,7 +168,8 @@ window.SCENARIO_INDEX=[
   "qP": 600,
   "available": true,
   "short": "25-year storm",
-  "sub": "24 hours \u00b7 5.66\" of rain"
+  "sub": "24 hours \u00b7 5.66\" of rain",
+  "tiles": "data/tiles/rain_25yr_24hr"
  },
  {
   "id": "rain_100yr_24hr",
@@ -171,7 +183,8 @@ window.SCENARIO_INDEX=[
   "qP": 600,
   "available": true,
   "short": "100-year storm",
-  "sub": "24 hours \u00b7 7.35\" of rain"
+  "sub": "24 hours \u00b7 7.35\" of rain",
+  "tiles": "data/tiles/rain_100yr_24hr"
  },
  {
   "id": "rain_100yr_6hr",
@@ -185,7 +198,8 @@ window.SCENARIO_INDEX=[
   "qP": 600,
   "available": true,
   "short": "100-year storm",
-  "sub": "6 hours \u00b7 4.87\" of rain"
+  "sub": "6 hours \u00b7 4.87\" of rain",
+  "tiles": "data/tiles/rain_100yr_6hr"
  },
  {
   "id": "combo_100yr24hr_10yrriv",
@@ -199,7 +213,8 @@ window.SCENARIO_INDEX=[
   "qP": 32400,
   "available": true,
   "short": "100-year storm + 10-year river",
-  "sub": "Rain and river together"
+  "sub": "Rain and river together",
+  "tiles": "data/tiles/combo_100yr24hr_10yrriv"
  },
  {
   "id": "rain_2yr_24hr",
@@ -213,6 +228,7 @@ window.SCENARIO_INDEX=[
   "qP": 600,
   "available": true,
   "short": "2-year storm",
-  "sub": "24 hours \u00b7 3.2\" of rain"
+  "sub": "24 hours \u00b7 3.2\" of rain",
+  "tiles": "data/tiles/rain_2yr_24hr"
  }
 ];

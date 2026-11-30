@@ -1,1 +1,1 @@
-{"bounds":[[40.1111309993346,-75.55389877391808],[40.2258095905985,-75.42649433485602]],"gauges":["PTNP1","GRAP1"],"levels":[[11,12.5,18,22,29.97],[8,11,13,16,24.23]],"img":"data/gauges/watershed.png"}
+{"bounds":[[40.111689,-75.563965],[40.195659,-75.432129]],"gauges":["PTNP1","GRAP1"],"levels":[[11,12.5,18,22,29.97],[8,11,13,16,24.23]],"img":"data/gauges/watershed.png","tiles":"data/gauges/wstiles","method":"lidar z16, 0.25 ft, specks < 1/4 acre removed"}
