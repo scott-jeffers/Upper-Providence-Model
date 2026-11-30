@@ -121,7 +121,7 @@ function addLayers() {
   S('wshed', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('wshed2', {type: 'image', url: BLANK, coordinates: corners([[39.9, -75.8], [40.0, -75.7]])});
   S('ws', pts(M.watershed)); S('streams', pts(M.streams)); S('munis', pts(M.municipalities)); S('models', pts(M.models)); S('allx', pts(M.crossings)); S('pipes', pts(M.pipes)); S('outfalls', pts(M.outfalls));
-  S('alerts', pts()); S('roads', pts()); S('xings', pts()); S('bpts', pts()); S('bfp', pts()); S('gauges', pts()); S('twp', pts()); S('hwm', pts()); S('usgsIda', pts()); S('reach', pts());
+  S('camsR', pts()); S('camsT', pts()); S('alerts', pts()); S('roads', pts()); S('xings', pts()); S('bpts', pts()); S('bfp', pts()); S('gauges', pts()); S('twp', pts()); S('hwm', pts()); S('usgsIda', pts()); S('reach', pts());
   RADAR.forEach((f, i) => S('radar' + i, rast(IEM + f + '/{z}/{x}/{y}.png', {attribution: 'NEXRAD via Iowa Environmental Mesonet'})));
   const L = (o, before) => map.addLayer(o, before);
   const hidden = {visibility: 'none'};
@@ -160,6 +160,9 @@ function addLayers() {
   L({id: 'hwm', type: 'circle', source: 'hwm', layout: hidden, paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['get', 'photo'], 4.5, 3], 15, ['case', ['get', 'photo'], 9, 6]],
     'circle-color': ['case', ['get', 'photo'], '#ff7043', '#ffccbc'], 'circle-stroke-color': '#4e1a0b', 'circle-stroke-width': 1.5}});
   RADAR.forEach((f, i) => L({id: 'radar' + i, type: 'raster', source: 'radar' + i, layout: hidden, paint: {'raster-opacity': .75, 'raster-fade-duration': 0}}));
+  L({id: 'tcams', type: 'circle', source: 'camsT', layout: hidden, paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3.5, 13, 6], 'circle-color': '#475569', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5}});
+  L({id: 'rcams', type: 'circle', source: 'camsR', layout: hidden, paint: {'circle-radius': 7, 'circle-color': '#0e7490', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5}});
+  L({id: 'rcams-l', type: 'circle', source: 'camsR', layout: hidden, paint: {'circle-radius': 2.6, 'circle-color': '#fff'}});
   L({id: 'gauges', type: 'circle', source: 'gauges', paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, ['case', ['get', 'nws'], 8, 0], 11.5, ['case', ['get', 'nws'], 8, 5.5]], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10.5, ['case', ['get', 'nws'], 2, 0], 11.5, 2]}});
   L({id: 'gauges-l', type: 'symbol', source: 'gauges', filter: ['get', 'nws'], minzoom: 10.5,
     layout: {'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-optional': true},
@@ -214,6 +217,8 @@ const LAYERS = [
   {id: 'fcat', more: 1, name: 'NWS flood-level map (when open)', sw: 'linear-gradient(90deg,#f5c400,#f08a24,#e0352b,#a23cc8)', on: true, opacity: 'fcat', add: applyVis, rm: applyVis},
   {group: 'Gauges and reference'},
   {id: 'gauges', name: 'Stream gauges (live)', sw: '#2e9e6b', on: true, add: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], true), rm: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], false)},
+  ...(SITE.cams ? [{id: 'rcams', name: 'River cameras (USGS)', sw: '#0e7490', on: true, add: () => vis(['rcams', 'rcams-l'], true), rm: () => vis(['rcams', 'rcams-l'], false)},
+    {id: 'tcams', name: 'Road cameras', sw: '#475569', add: () => { loadRoadCams(); vis('tcams', true); }, rm: () => vis('tcams', false)}] : []),
   {id: 'fema', name: 'FEMA flood zones', sw: 'rgba(0,120,255,.45)', add: () => vis('fema', true), rm: () => vis('fema', false)},
   ...(HAS_PIPES ? [{id: 'pipes', more: 1, name: 'Storm sewers (modeled)', sw: '#c4b5fd', add: () => vis('pipes', true), rm: () => vis('pipes', false)}, {id: 'outfalls', more: 1, name: 'Storm sewer outfalls', sw: '#6d28d9', add: () => vis('outfalls', true), rm: () => vis('outfalls', false)}] : []),
   {id: 'allx', more: 1, name: 'All modeled road crossings', sw: '#e2e8f0', add: () => vis('allx', true), rm: () => vis('allx', false)},
@@ -902,11 +907,12 @@ function showTwp(k) { const g = TWP.live.gauges[k]; map.flyTo({center: [g.lon, g
 // ------------------------------------------------------------------ map clicks
 function wire() {
   const hand = id => { map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', id, () => map.getCanvas().style.cursor = ''); };
-  ['gauges', 'twp', 'hwm', 'roads', 'xings', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx'].forEach(hand);
+  ['gauges', 'twp', 'hwm', 'roads', 'xings', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'rcams', 'tcams'].forEach(hand);
   map.on('click', e => {
-    const f = map.queryRenderedFeatures(e.point, {layers: ['twp', 'gauges', 'hwm', 'xings', 'roads', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'alerts-f'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none')})[0];
+    const f = map.queryRenderedFeatures(e.point, {layers: ['rcams', 'tcams', 'twp', 'gauges', 'hwm', 'xings', 'roads', 'bpts', 'bpts2', 'bfp', 'bfp3d', 'allx', 'alerts-f'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none')})[0];
     if (f) {
       const p = f.properties, L = f.layer.id; let h = '';
+      if (L === 'rcams' || L === 'tcams') return camPopup(L === 'rcams' ? camData.river[p.i] : camData.road[p.i]);
       if (L === 'gauges') return gaugePopup(p.id, e.lngLat);
       if (L === 'twp') return twpPopup(p.k, e.lngLat);
       if (L === 'hwm') h = hwmHTML(p);
@@ -1003,6 +1009,48 @@ async function checkAddress(q) {
   const b = document.createElement('div'); b.id = 'mapBanner'; b.className = 'mbanner'; b.hidden = true; $('map').appendChild(b);
 })();
 
+// ------------------------------------------------------------------ cameras
+// River cameras: USGS HIVIS cameras at streamgages (public images, no key). Road cameras: Windy webcams through
+// a small relay that keeps the API key server-side (SITE.cams.relay). Windy's terms: show their image URLs as
+// given, unstretched, and link each image to its Windy page. Their free-tier links expire, so they refresh with the page.
+const NIMS = 'https://usgs-nims-images.s3.amazonaws.com/';
+const camData = {river: [], road: []};
+const agoTxt = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+function loadRiverCams() {
+  if (!SITE.cams) return; const ts = Math.floor(Date.now() / 3e5);
+  camData.river = (SITE.cams.usgs || []).map(c => ({...c, kind: 'river', thumb: `${NIMS}thumbnail/${c.id}/${c.id}_newest.jpg?ts=${ts}`, image: `${NIMS}overlay/${c.id}/${c.id}_newest.jpg?ts=${ts}`, link: `https://apps.usgs.gov/hivis/camera/${c.id}`, credit: 'USGS'}));
+  map.getSource('camsR').setData({type: 'FeatureCollection', features: camData.river.map((c, i) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [c.lon, c.lat]}, properties: {i}}))});
+  renderCams();
+}
+let roadAt = 0;
+async function loadRoadCams() {
+  const C = SITE.cams; if (!C || !C.relay || Date.now() - roadAt < 4 * 60e3) return; roadAt = Date.now();
+  try {
+    const j = await (await fetch(`${C.relay}?lat=${C.lat}&lon=${C.lon}&radius=${C.radius}&limit=50`)).json();
+    camData.road = (j.webcams || []).map(w => ({id: w.id, name: w.title, lat: w.lat, lon: w.lon, kind: 'road', thumb: w.thumb, image: w.image, width: w.width, height: w.height, link: w.link, updated: w.updated, credit: 'Windy webcams'}));
+  } catch (e) { camData.road = []; roadAt = 0; }
+  map.getSource('camsT').setData({type: 'FeatureCollection', features: camData.road.map((c, i) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [c.lon, c.lat]}, properties: {i}}))});
+  const b = $('roadCamBtn'); if (b) b.textContent = state.tcams ? `Hide road cameras (${camData.road.length})` : 'Show road cameras on the map';
+}
+function camPopup(c) {
+  if (!c) return; document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
+  new maplibregl.Popup({maxWidth: '360px', className: 'campop'}).setLngLat([c.lon, c.lat]).setHTML(
+    `<div class="pp-t">${esc(c.name)}</div><a href="${c.link}" target="_blank" rel="noopener"><img class="camimg" src="${c.image}" alt="Latest camera image: ${esc(c.name)}"${c.width ? ` width="${c.width}" height="${c.height}"` : ''}></a>
+     <div class="pp-m">${c.updated ? agoTxt(c.updated) + ' · ' : ''}<a href="${c.link}" target="_blank" rel="noopener">${c.kind === 'road' ? 'View on Windy' : 'Open in USGS HIVIS'}</a> · ${c.credit}</div>`).addTo(map);
+}
+function renderCams() {
+  const box = $('camStrip'); if (!box) return;
+  box.innerHTML = camData.river.map((c, i) => `<button class="cam" data-i="${i}"><img src="${c.thumb}" alt="" loading="lazy" width="160" height="90" onerror="this.closest('.cam').hidden=true"><span>${esc(c.short || c.name)}</span></button>`).join('');
+  box.querySelectorAll('.cam').forEach(b => b.onclick = () => { const c = camData.river[+b.dataset.i]; if (!state.rcams) toggle('rcams', true); map.easeTo({center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, Math.min(200, map.getContainer().clientHeight * .28)]}); camPopup(c); if (isPhone()) scrollTo({top: 0, behavior: 'smooth'}); });
+}
+(function camUI() {
+  if (!SITE.cams) return;
+  const sec = document.createElement('section'); sec.className = 'pane camsbox';
+  sec.innerHTML = `<h2 class="h">River cameras <span class="hint">USGS, new image about every 15 min</span></h2><div class="camstrip" id="camStrip"></div>${SITE.cams.relay ? '<button class="linkbtn" id="roadCamBtn">Show road cameras on the map</button>' : ''}`;
+  if (SIMPLE) $('pane-flood').after(sec); else { const ng = $('nowGauges'); ng.after(sec); sec.classList.remove('pane'); }
+  const rb = $('roadCamBtn'); if (rb) rb.onclick = () => { toggle('tcams', !state.tcams); loadRoadCams().then(() => { rb.textContent = state.tcams ? `Hide road cameras (${camData.road.length})` : 'Show road cameras on the map'; }); };
+})();
+
 // ------------------------------------------------------------------ exports
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 $('btnSar').onclick = () => {
@@ -1029,7 +1077,7 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-tip]
 async function refreshAll() {
   $('btnRefresh').classList.add('spin'); $('updated').textContent = 'Updating…';
   RADAR.forEach((f, i) => { const s = map.getSource('radar' + i); if (s) s.setTiles([IEM + f + '/{z}/{x}/{y}.png?_=' + Date.now()]); });
-  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]);
+  await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]); loadRiverCams(); if (state.tcams) loadRoadCams();
   renderNowGauges(); renderGaugePick();
   computeStatus();
   if ($('autoMatch').checked || !scen) await applyAuto();
