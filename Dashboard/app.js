@@ -912,6 +912,8 @@ function computeStatus() {
   else if (!riverWorst) why.push(Math.max(q6, q24) > 0 ? `Up to ${Math.max(q6, q24).toFixed(2)}" of rain forecast in the next ${q24 >= q6 ? '24' : '6'} hours, less than a 1-year storm. Rivers are below flood stages.` : 'No significant rain in the NWS forecast, and rivers are below flood stages.');
   const el = $('level'); el.className = 'pill ' + lvl; el.textContent = {low: 'Normal', watch: 'Watch', elev: 'Elevated', high: 'High'}[lvl];
   $('levelTitle').textContent = title; $('levelWhy').textContent = why.join(' ');
+  // shared Flood Atlas bar: color the stage strip to match this card
+  if (window.FloodAtlas) window.FloodAtlas.stage({low: 'normal', watch: 'action', elev: 'minor', high: riverWorst === 'major' ? 'major' : 'moderate'}[lvl]);
 }
 
 // gauges: USGS live readings + NWS flood categories and forecasts

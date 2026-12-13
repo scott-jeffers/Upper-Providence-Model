@@ -3,25 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Upper Providence River Flood Watch</title>
+<title>Upper Providence Flood Watch</title>
 <meta name="description" content="Live river levels, township gauges and modeled flood maps for Upper Providence Township, Montgomery County, PA.">
-<link rel="icon" type="image/svg+xml" href="favicon.svg?v=1">
+<link rel="icon" type="image/svg+xml" href="favicon.svg?v=2">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#13263a">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261201d">
+<link rel="stylesheet" href="https://flood-atlas.com/shared/atlas.css?v=20261213">
+<link rel="stylesheet" href="style.css?v=20261213">
 </head>
 <body>
+<script src="https://flood-atlas.com/shared/shell.js?v=20261213" data-page="upper-providence" data-strip></script>
 <div id="app">
   <aside id="side" aria-label="Flood Watch panel">
     <header class="top">
       <div class="brand">
-        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3d91"/><path d="M32 9 C32 9 17 27 17 37 a15 15 0 0 0 30 0 C47 27 32 9 32 9 Z" fill="#4da3ff"/><path d="M8 46 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round"/><path d="M8 55 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#9fd3ff" stroke-width="4.5" stroke-linecap="round"/></svg>
         <div>
-          <h1>Upper Providence River Flood Watch</h1>
-          <span class="sub">Schuylkill River and Perkiomen Creek · Montgomery County, PA</span>
+          <h1>Upper Providence Flood Watch</h1>
+          <span class="sub">Schuylkill River and Perkiomen Creek, Montgomery County</span>
         </div>
       </div>
       <button id="btnRefresh" class="icon-btn" title="Reload live data" aria-label="Reload live data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -122,7 +123,7 @@
           <p>The flood-level maps convert each NWS flood stage to a flow with the NWS rating and place it on the river ladder. Township gauge datums come from the gauges' own NAVD88 elevations.</p>
           <p>Culvert sizes were inferred, not surveyed, and storm sewers are not modeled, so local-storm street ponding is overstated. Flood maps show likely problem areas, not exact depths. Always confirm conditions in the field.</p>
           <p>Live data: NWS (api.weather.gov, WPC rain forecast), NOAA MRMS and NEXRAD via Iowa Environmental Mesonet, USGS Water Data, NOAA National Water Prediction Service, Upper Providence Township gauges (Konect GDS), FEMA NFHL. 3D buildings: OpenFreeMap / OpenStreetMap.</p>
-          <p class="fine">Not engineering work: not sealed by a licensed Professional Engineer, not a regulatory flood map, and not reviewed or endorsed by any agency. Provided as is.</p>
+          <p class="fine">Screening-level flood information. Not engineering work, not sealed by a licensed Professional Engineer, not a regulatory flood map, and not reviewed or endorsed by any agency. Provided as is. For official flood zones see FEMA; in an emergency follow local officials and the National Weather Service.</p>
         </details>
       </footer>
     </div>
@@ -158,9 +159,9 @@
 <div id="tip" class="tip" role="tooltip"></div>
 
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
-<script>window.SITE={"name": "Upper Providence River Flood Watch", "slug": "UpperProvidence", "layout": "single", "v": "20261201d", "fit": [[-75.565, 40.105], [-75.43, 40.235]], "center": [-75.49, 40.17], "zoom": 12.3, "gaugeBbox": [-75.7, 40.08, -75.33, 40.3], "gaugeOrder": ["PTNP1", "GRAP1"], "gaugeMaps": "data/gauges/gauges.json", "watershed": "data/gauges/watershed.json", "wsLabel": "Whole township", "wsNote": "The Schuylkill takes the Pottstown gauge and the Perkiomen takes the Graterford gauge.", "atlas": null, "referenceStorm": "rain_10yr_24hr", "referenceNote": "Pick a river flood above to see the Schuylkill and Perkiomen.", "river": {"label": "River flood", "localLabel": "Rain on the township", "points": {"PTNP1": {"key": "qS", "scale": 1.02, "short": "Schuylkill at Pottstown"}, "GRAP1": {"key": "qP", "scale": 1, "short": "Perkiomen at Graterford"}}, "bankfull": {"qS": 12000, "qP": 6000}, "bankfullId": "riv_q12k"}, "township": {"model": "data/township_gauges_model.json", "live": "data/live/township_gauges.json"}, "downloads": {"release": "", "blurb": "HEC-RAS 7 project for Upper Providence Township, with the build scripts and hydrology.", "files": [["https://github.com/scott-jeffers/upper-providence-model/tree/main/Model/UpperProvidence", "HEC-RAS project files", "GitHub folder"], ["https://github.com/scott-jeffers/upper-providence-model/archive/refs/heads/main.zip", "Whole repository", "zip, about 40 MB"]], "notes": null, "readme": "https://github.com/scott-jeffers/upper-providence-model/blob/main/README_model.md", "license": null}, "cams": {"usgs": [{"id": "PA_Perkiomen_Creek_at_Graterford", "name": "Perkiomen Creek at Graterford", "short": "Perkiomen, Graterford", "lat": 40.22955, "lon": -75.45157}, {"id": "PA_Schuylkill_River_at_Conshohocken", "name": "Schuylkill River at Conshohocken", "short": "Schuylkill, Conshohocken", "lat": 40.07067, "lon": -75.30963}], "relay": "https://yugeweather.com/api/webcams", "lat": 40.17, "lon": -75.49, "radius": 12}, "femaWide": {"img": "data/fema_wide.png", "coords": [[-75.62, 40.26], [-75.38, 40.26], [-75.38, 40.08], [-75.62, 40.08]]}};</script>
+<script>window.SITE={"name": "Upper Providence Flood Watch", "slug": "UpperProvidence", "layout": "single", "v": "20261201d", "fit": [[-75.565, 40.105], [-75.43, 40.235]], "center": [-75.49, 40.17], "zoom": 12.3, "gaugeBbox": [-75.7, 40.08, -75.33, 40.3], "gaugeOrder": ["PTNP1", "GRAP1"], "gaugeMaps": "data/gauges/gauges.json", "watershed": "data/gauges/watershed.json", "wsLabel": "Whole township", "wsNote": "The Schuylkill takes the Pottstown gauge and the Perkiomen takes the Graterford gauge.", "atlas": null, "referenceStorm": "rain_10yr_24hr", "referenceNote": "Pick a river flood above to see the Schuylkill and Perkiomen.", "river": {"label": "River flood", "localLabel": "Rain on the township", "points": {"PTNP1": {"key": "qS", "scale": 1.02, "short": "Schuylkill at Pottstown"}, "GRAP1": {"key": "qP", "scale": 1, "short": "Perkiomen at Graterford"}}, "bankfull": {"qS": 12000, "qP": 6000}, "bankfullId": "riv_q12k"}, "township": {"model": "data/township_gauges_model.json", "live": "data/live/township_gauges.json"}, "downloads": {"release": "", "blurb": "HEC-RAS 7 project for Upper Providence Township, with the build scripts and hydrology.", "files": [["https://github.com/scott-jeffers/upper-providence-model/tree/main/Model/UpperProvidence", "HEC-RAS project files", "GitHub folder"], ["https://github.com/scott-jeffers/upper-providence-model/archive/refs/heads/main.zip", "Whole repository", "zip, about 40 MB"]], "notes": null, "readme": "https://github.com/scott-jeffers/upper-providence-model/blob/main/README_model.md", "license": null}, "cams": {"usgs": [{"id": "PA_Perkiomen_Creek_at_Graterford", "name": "Perkiomen Creek at Graterford", "short": "Perkiomen, Graterford", "lat": 40.22955, "lon": -75.45157}, {"id": "PA_Schuylkill_River_at_Conshohocken", "name": "Schuylkill River at Conshohocken", "short": "Schuylkill, Conshohocken", "lat": 40.07067, "lon": -75.30963}], "relay": "https://yugeweather.com/api/webcams", "lat": 40.17, "lon": -75.49, "radius": 12}, "femaWide": {"img": "data/fema_wide.png", "coords": [[-75.62, 40.26], [-75.38, 40.26], [-75.38, 40.08], [-75.62, 40.08]]}};</script>
 <script src="data/model_layers.js"></script>
 <script src="data/scenarios/index.js?v=20261201d"></script>
-<script src="app.js?v=20261201d"></script>
+<script src="app.js?v=20261213"></script>
 </body>
 </html>

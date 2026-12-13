@@ -18,21 +18,20 @@ a{color:var(--river)}
 #map{position:absolute;inset:0;background:#d9dfe3}
 
 /* header + tabs */
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 12px;background:var(--ink);color:#fff}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 10px;background:var(--card);color:var(--ink)}
 .brand{display:flex;gap:11px;align-items:center;min-width:0}
 .brand .mark{width:34px;height:34px;color:#7cc4e4;flex:none}
 .brand h1{font-size:18px;font-weight:600;margin:0;line-height:1.2;letter-spacing:-.005em}
-.brand .sub{font-size:12.5px;color:#a9c7da;text-decoration:none}
-.brand .sub:hover{color:#fff;text-decoration:underline}
-.icon-btn{width:38px;height:38px;border-radius:9px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#dbe9f2;display:grid;place-items:center;cursor:pointer;flex:none}
-.icon-btn:hover{background:rgba(255,255,255,.08)}
+.brand .sub{display:block;font-size:12.5px;color:var(--muted);margin-top:1px}
+.icon-btn{width:38px;height:38px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink2);display:grid;place-items:center;cursor:pointer;flex:none}
+.icon-btn:hover{background:var(--paper)}
 .icon-btn svg{width:18px;height:18px}
 .icon-btn.spin svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.tabs{display:flex;background:var(--ink);padding:0 10px;gap:2px}
-.tabs button{flex:1;border:0;background:none;color:#a9c0d0;padding:10px 6px 11px;font-weight:500;font-size:14px;cursor:pointer;border-bottom:3px solid transparent;border-radius:0}
-.tabs button[aria-selected="true"]{color:#fff;border-bottom-color:#7cc4e4}
-.tabs button:hover{color:#fff}
+.tabs{display:flex;background:var(--card);padding:0 10px;gap:2px;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;background:none;color:var(--muted);padding:10px 6px 11px;font-weight:500;font-size:14px;cursor:pointer;border-bottom:3px solid transparent;border-radius:0}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--river)}
+.tabs button:hover{color:var(--ink)}
 .scroll{flex:1;overflow:auto;overscroll-behavior:contain;min-height:0}
 .pane{padding:16px 18px 6px}
 

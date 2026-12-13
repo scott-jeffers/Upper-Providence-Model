@@ -1,4 +1,4 @@
-# Upper Providence River Flood Watch: dashboard
+# Upper Providence Flood Watch: dashboard
 
 A static web page with no build step. Open `index.html` directly, or host the `Dashboard/` folder on any static web host. GitHub Pages serves it from the main branch at https://scott-jeffers.github.io/Upper-Providence-Model/Dashboard/.
 
