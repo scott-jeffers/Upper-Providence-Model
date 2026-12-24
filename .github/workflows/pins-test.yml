@@ -1,0 +1,34 @@
+name: Road closure pins (test copy) -> Cloudflare
+
+on:
+  push:
+    branches: [eoc-pins-test]
+    paths: ['closures/**', 'Dashboard/**', '.github/workflows/pins-test.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pins-test
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: closures
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy

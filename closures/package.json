@@ -1,0 +1,7 @@
+{
+  "name": "flood-watch-pins",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs", "test": "npm run -s build && node --test \"test/*.test.mjs\"", "deploy": "npm run build && wrangler deploy"},
+  "devDependencies": {"wrangler": "4.177.0"}
+}

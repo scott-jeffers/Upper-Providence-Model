@@ -1,0 +1,61 @@
+/* Road closure pins, on top of style.css */
+.rc-test{display:inline-block;margin-top:4px;background:#fff3bf;color:#4d3d00;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:6px}
+#rc{padding:16px 18px 4px;display:flex;flex-direction:column;gap:12px}
+#rc h2{margin:0;font-size:18px;font-weight:600;line-height:1.25}
+#rc h3{margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink2)}
+#rc p{margin:0}
+.rc-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.rc-sub{font-size:13px;color:#526475}
+.rc-btn{min-height:46px;padding:0 16px;border:1.5px solid #8fa2b1;border-radius:10px;background:#fff;font-weight:600;cursor:pointer}
+.rc-btn:hover{background:#eef3f6}
+.rc-btn.go{border-color:var(--river);background:var(--river);color:#fff}
+.rc-btn.go:hover{background:var(--river-d)}
+.rc-btn.ok{border-color:#1d6b47;color:#1d6b47}
+.rc-btn.bad{color:#a3221a}
+.rc-btn[disabled]{opacity:.6;cursor:default}
+.rc-add{min-height:52px;font-size:16.5px}
+.rc-row{display:flex;gap:8px;flex-wrap:wrap}
+.rc-row>.rc-btn{flex:1 1 auto}
+.rc-list{display:flex;flex-direction:column;gap:7px}
+.rc-item{background:#fff;border:1px solid #cfd8df;border-radius:11px}
+.rc-item.on{border-color:var(--river);box-shadow:0 0 0 3px rgba(23,105,143,.14)}
+.rc-item.lapsed{border-color:#5f6f7c;border-style:dashed}
+.rc-main{width:100%;display:flex;align-items:flex-start;gap:11px;padding:11px 12px;border:0;border-radius:11px;background:none;text-align:left;cursor:pointer}
+.rc-main svg{width:32px;height:32px;flex:none}
+.rc-main b{display:block;font-size:15.5px;font-weight:600;line-height:1.3}
+.rc-main span span{display:block;font-size:13px;color:#526475}
+.rc-main .pl{font-size:14px;color:var(--ink2)}
+.rc-main .soon{color:#9a3f00;font-weight:600}
+.rc-main .nt{margin-top:5px;padding:5px 8px;border-radius:6px;background:var(--paper);color:var(--ink2);overflow-wrap:anywhere}
+.rc-item>.rc-row{padding:0 12px 12px}
+.rc-warn{padding:10px 12px;border-radius:10px;background:#fff3bf;color:#4d3d00;font-size:14px}
+.rc-err{padding:10px 12px;border-radius:10px;background:#fde3e1;color:#8f1d16;font-size:14px;font-weight:500}
+.rc-form{display:flex;flex-direction:column;gap:14px}
+.rc-form label,.rc-lab{display:flex;flex-direction:column;gap:5px;font-size:14px;font-weight:600}
+.rc-form input:not([type=checkbox]),.rc-form textarea,.rc-form select{font:400 16px/1.4 var(--sans);color:var(--ink);min-height:46px;width:100%;padding:9px 12px;border:1.5px solid #8fa2b1;border-radius:9px;background:#fff}
+.rc-form textarea{resize:vertical}
+.rc-form small{font-size:13px;font-weight:400;color:#526475}
+.rc-form .chk{flex-direction:row;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.rc-form .chk input{width:22px;height:22px;margin:0;accent-color:var(--river)}
+.rc-kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rc-kinds button{min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;border:2px solid #cfd8df;border-radius:10px;background:#fff;font-weight:600;cursor:pointer}
+.rc-kinds svg{width:32px;height:32px}
+.rc-kinds button[aria-pressed=true]{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 18%,transparent)}
+.rc-link{border:0;background:none;padding:6px 0;color:var(--river);font-size:13.5px;font-weight:600;cursor:pointer}
+.rc-hist{margin:0;padding:0;list-style:none;font-size:13px;color:var(--ink2)}
+.rc-hist li{padding:5px 0;border-top:1px solid var(--line)}
+
+.rc-pin{width:44px;height:54px;padding:0;border:0;background:none;cursor:pointer}
+.rc-pin svg{display:block;width:100%;height:100%;filter:drop-shadow(0 2px 3px rgba(19,38,58,.5))}
+.rc-pin.on{z-index:3}
+.rc-pin.on svg{transform:scale(1.22);transform-origin:50% 97%}
+.rc-placing .rc-pin{pointer-events:none}
+.rc-placing .maplibregl-canvas-container.maplibregl-interactive{cursor:crosshair}
+.rc-cross{position:absolute;left:50%;top:50%;width:36px;height:36px;margin:-18px 0 0 -18px;z-index:3;pointer-events:none}
+.rc-bar{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);z-index:7;width:min(370px,calc(100% - 20px));padding:12px;border-radius:12px;background:#fff;box-shadow:0 10px 40px rgba(19,38,58,.35);display:flex;flex-direction:column;gap:9px}
+.rc-bar b{font-size:16px;font-weight:600}
+.rc-placing .mbanner,.rc-placing #legend,.rc-placing .dl{visibility:hidden}
+.rc-toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 20px);padding:5px 6px 5px 16px;min-height:52px;border-radius:10px;background:var(--ink);color:#fff;font-weight:500;box-shadow:0 8px 30px rgba(19,38,58,.4)}
+.rc-toast button{min-height:42px;padding:0 13px;border:0;border-radius:8px;background:#2c4257;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
+#rc button:focus-visible,.rc-pin:focus-visible,.rc-bar button:focus-visible{outline:3px solid var(--river);outline-offset:2px}
+@media (max-width:760px){#rc{padding:14px 14px 2px;order:2}}
