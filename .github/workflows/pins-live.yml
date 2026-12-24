@@ -2,7 +2,7 @@ name: Road closure pins (live EOC) -> Cloudflare
 
 on:
   push:
-    branches: [main, pins-live]
+    branches: [main]
     paths: ['closures/**', 'Dashboard/**', '.github/workflows/pins-live.yml']
 
 permissions:
