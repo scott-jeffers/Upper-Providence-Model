@@ -10,16 +10,23 @@ Pins for placed barricades and confirmed road closures on the Upper Providence F
 Live and test have separate databases and separate EOC codes.
 The public map shows nothing about closures until a pin is posted, because "no closures" could be read as "all roads are open".
 
-- **Timer:** a pin runs 24 hours unless staff pick another time. After that it stays on both maps in gray as "Not recently confirmed" until staff confirm it or mark the road reopened. It never disappears by itself.
+- **Timer:** a pin runs 24 hours unless staff pick another time. After that it stays on both maps in gray as "Not recently confirmed" until staff confirm it or mark the road reopened. If nobody touches it for 7 more days it comes off both maps, but stays in the database. A pin set to "No timer" never hides. To change the 24 hours or the 7 days, edit `DEFAULT_HOURS` and `HIDE_DAYS` at the top of `worker.js`.
 - **Sign-in:** name plus one shared EOC code, good for 12 hours. Eight wrong codes from one connection locks sign-in for 15 minutes.
 - **Two people editing one pin:** the second save is refused and the newer version is shown.
 
 ## Parts
 - `Dashboard/pins.js`, `Dashboard/pins.css`: the pins, used by the public map and the EOC page.
 - `worker.js`: the API. `schema.sql`: the D1 database. `wrangler.jsonc`: test at the top level, live under `env.live`.
+- `conditions.js`: saves river levels, recent rain and the NWS forecasts with each pin.
 - `build.mjs`: builds `_site/` from `Dashboard/` (`node build.mjs` = test, `node build.mjs live` = live EOC page).
 - `web/eoc_notice.js`: the EOC page's opening notice. `eoc/` at the top of the repository is the short link.
 - `web/road_names.json` fills in the road name; road names © OpenStreetMap contributors (ODbL), from OpenFreeMap tiles.
+
+## What is kept
+Nothing is erased: a deleted or reopened pin is only marked, and `events` keeps a full copy of the pin at every change.
+When a pin is added, confirmed, closed again or reopened, `conditions` gets one row of JSON: river stage, flow and NWS river forecast (Pottstown, Graterford), rain in the last 1, 6 and 24 hours (three USGS gauges), NWS forecast rain at the pin (6, 24 and 72 hours), active NWS alerts, and the township gauges.
+It is fetched after the save has answered. A source that can't be reached is tried twice, then listed under `missing`.
+The time is when staff entered the pin, which can be later than when the road closed. Join to `events` on `pin_id` and `at`.
 
 ## Run it locally
 ```

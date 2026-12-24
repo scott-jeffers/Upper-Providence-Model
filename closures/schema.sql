@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS events (
   snapshot TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_pin ON events (pin_id, id);
+-- river, rain and forecast conditions when a pin was added, confirmed, closed again or reopened (see conditions.js); at matches events.at
+CREATE TABLE IF NOT EXISTS conditions (
+  pin_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (pin_id, at)
+);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (ip TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_ip ON attempts (ip, at);

@@ -4,7 +4,9 @@
 'use strict';
 const CFG = window.PINS || {}, EOC = CFG.mode === 'eoc', API = CFG.api || '/api', map = window.__map, wrap = document.getElementById('mapWrap');
 const POLL = EOC ? 15e3 : 30e3, STALE = 3 * 60e3, SOON = 60 * 60e3;
-const HOURS = [[6, '6 hours'], [12, '12 hours'], [24, '24 hours'], [48, '2 days'], [0, 'No timer']];
+const span = h => !h ? 'No timer' : h > 24 && h % 24 === 0 ? h / 24 + ' days' : h + ' hours';
+let DEF = 24, HIDE = 7;                                    // default timer in hours, and days until a lapsed pin hides: both come from closures/worker.js
+const hours = () => [...new Set([6, 12, 24, 48, DEF])].sort((a, b) => a - b).concat(0).map(h => [h, span(h)]);
 const KIND = {barricade: 'Barricade placed', closed: 'Road closed'}, COLOR = {barricade: '#b84e00', closed: '#b3201a'};
 const GLYPH = {
   barricade: c => `<path d="M10 13v12M24 13v12" stroke="#fff" stroke-width="2.4"/><rect x="6" y="11" width="22" height="7" rx="1.5" fill="#fff"/><path d="M11 18l4-7M18 18l4-7" stroke="${c}" stroke-width="2.6"/>`,
@@ -112,7 +114,7 @@ if (EOC) {
 }
 function placed(ll) {
   stopPlacing(); const road = nearestRoad(ll.lng, ll.lat);
-  draft = draft ? Object.assign(draft, {lng: ll.lng, lat: ll.lat, road: road || draft.road}) : {kind: 'barricade', status: 'active', road, place: '', note: '', pub: true, hours: 24, lng: ll.lng, lat: ll.lat};
+  draft = draft ? Object.assign(draft, {lng: ll.lng, lat: ll.lat, road: road || draft.road}) : {kind: 'barricade', status: 'active', road, place: '', note: '', pub: true, hours: DEF, lng: ll.lng, lat: ll.lat};
   view = 'form'; render(); reveal();
   map.easeTo({center: [ll.lng, ll.lat], zoom: Math.max(map.getZoom(), 14)});
 }
@@ -179,10 +181,10 @@ const loginHTML = () => `<form class="rc-form" data-f="login"><h2>EOC sign-in</h
   <button class="rc-btn go">Sign in</button></form>`;
 function listHTML() {
   const live = pins.filter(p => p.status === 'active'), out = live.filter(lapsed), act = live.filter(p => !lapsed(p)).sort((a, b) => b.updated_at - a.updated_at), re = pins.filter(p => p.status === 'reopened');
-  const two = p => `<div class="rc-row"><button type="button" class="rc-btn" data-more="${p.id}">Still closed, 24 more hours</button><button type="button" class="rc-btn ok" data-open="${p.id}">Reopened</button></div>`;
+  const two = p => `<div class="rc-row"><button type="button" class="rc-btn" data-more="${p.id}">Still closed, ${span(DEF)} more</button><button type="button" class="rc-btn ok" data-open="${p.id}">Reopened</button></div>`;
   const soon = p => p.expires_at != null && p.expires_at - now() < SOON;
   return `<button type="button" class="rc-btn go rc-add" data-a="add">+ Add a pin</button>${err ? `<p class="rc-err" role="alert">${esc(err)}</p>` : ''}${staleNote()}
-    ${out.length ? `<h2>Not recently confirmed</h2><p class="rc-sub">The timer ran out. The public map shows these in gray until you choose.</p><div class="rc-list">${out.map(p => item(p, two(p))).join('')}</div>` : ''}
+    ${out.length ? `<h2>Not recently confirmed</h2><p class="rc-sub">The timer ran out, so these are gray on the public map. Choose below, or they come off both maps ${HIDE} days after the timer ends.</p><div class="rc-list">${out.map(p => item(p, two(p))).join('')}</div>` : ''}
     <div class="rc-head"><h2>${act.length} active pin${act.length === 1 ? '' : 's'}</h2>${act.length ? '<span class="rc-sub">Tap one to edit</span>' : ''}</div>
     ${act.length ? `<div class="rc-list">${act.map(p => item(p, soon(p) ? two(p) : '')).join('')}</div>` : ''}
     ${re.length ? `<h3>Reopened this week</h3><div class="rc-list">${re.map(p => `<div class="rc-item"><button type="button" class="rc-main" data-pin="${p.id}"><span><b>${esc(p.road)}</b><span>Reopened ${when(p.updated_at)}, ${esc(p.updated_by)}</span></span></button></div>`).join('')}</div>` : ''}
@@ -191,13 +193,13 @@ function listHTML() {
 }
 function formHTML() {
   const d = draft, re = d.status === 'reopened', cur = d.id && !re && !lapsed(d);
-  const opts = (cur ? [['', d.expires_at == null ? 'No timer (as now)' : `${when(d.expires_at)} (as now)`]] : []).concat(HOURS.map(([h, t]) => [h, h ? (d.id ? t + ' from now' : t) : t]));
-  const val = d.hours === undefined ? (cur ? '' : 24) : d.hours;
+  const opts = (cur ? [['', d.expires_at == null ? 'No timer (as now)' : `${when(d.expires_at)} (as now)`]] : []).concat(hours().map(([h, t]) => [h, h ? (d.id ? t + ' from now' : t) : t]));
+  const val = d.hours === undefined ? (cur ? '' : DEF) : d.hours;
   return `<form class="rc-form" data-f="pin"><h2>${d.id ? 'Edit pin' : 'New pin'}</h2>${err ? `<p class="rc-err" role="alert">${esc(err)}</p>` : ''}
     <div class="rc-lab" role="group" aria-label="What is there?">What is there?<div class="rc-kinds">${['barricade', 'closed'].map(k => `<button type="button" data-kind="${k}" aria-pressed="${d.kind === k}" style="--c:${COLOR[k]}">${icon(k)}${KIND[k]}</button>`).join('')}</div></div>
     <label>Road<input id="rcRoad" data-k="road" maxlength="80" autocomplete="off" placeholder="Type the road name" required value="${esc(d.road)}"></label>
     <label>Where on the road<input id="rcPlace" data-k="place" maxlength="120" autocomplete="off" placeholder="At the creek bridge" value="${esc(d.place)}"></label>
-    ${re ? '' : `<label>Timer<select id="rcHours" data-k="hours">${opts.map(([v, t]) => `<option value="${v}"${v === val ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><small>After this the public map says "not recently confirmed" until you confirm or reopen it.</small></label>`}
+    ${re ? '' : `<label>Timer<select id="rcHours" data-k="hours">${opts.map(([v, t]) => `<option value="${v}"${v === val ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><small>After this the public map says "not recently confirmed" until you confirm or reopen it. If nobody does, it comes off both maps ${HIDE} days later.</small></label>`}
     <label>Staff note<textarea id="rcNote" data-k="note" rows="2" maxlength="500">${esc(d.note)}</textarea><small>Only the EOC sees this.</small></label>
     <label class="chk"><input type="checkbox" id="rcPub" data-k="pub"${d.pub ? ' checked' : ''}>Show on the public map</label>
     <div class="rc-row"><button class="rc-btn go" style="flex:2 1 auto">Save pin</button><button type="button" class="rc-btn" data-a="cancel">Cancel</button></div>
@@ -229,13 +231,13 @@ box.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset, find = id => pins.find(p => p.id === id);
   if (d.pin) return EOC ? edit(find(d.pin)) : select(d.pin);
   if (d.kind) { draft.kind = d.kind; return render(); }
-  if (d.more) { const p = find(d.more); return change(p, {hours: 24, confirm: true}, `${p.road} confirmed for 24 more hours`); }
+  if (d.more) { const p = find(d.more); return change(p, {hours: DEF, confirm: true}, `${p.road} confirmed for ${span(DEF)} more`); }
   if (d.open) { const p = find(d.open); return change(p, {status: 'reopened'}, `${p.road} reopened`); }
   switch (d.a) {
     case 'add': draft = null; return startPlacing();
     case 'move': return startPlacing();
     case 'cancel': draft = null; view = 'list'; err = ''; render(); return reveal();
-    case 'flip': { const p = find(draft.id) || draft, r = p.status === 'reopened'; return change(p, r ? {status: 'active', hours: 24} : {status: 'reopened'}, r ? `${p.road} closed again` : `${p.road} reopened`); }
+    case 'flip': { const p = find(draft.id) || draft, r = p.status === 'reopened'; return change(p, r ? {status: 'active', hours: DEF} : {status: 'reopened'}, r ? `${p.road} closed again` : `${p.road} reopened`); }
     case 'del': { const p = find(draft.id) || draft; return change(p, {deleted: true}, 'Pin deleted'); }
     case 'hist': if (history) { history = null; return render(); } return run(async () => { history = (await call('/history')).events; });
     case 'out': return run(async () => { await call('/logout', 'POST', {}); me = null; pins = []; history = null; });
@@ -247,7 +249,7 @@ async function load() {
   try {
     if (EOC && !me) { me = (await call('/me')).name; if (!me) { ready = true; failed = false; return; } }
     const j = await call(EOC ? '/pins' : '/public/pins');
-    pins = j.pins.concat(j.unconfirmed || []); updated = j.updated_at; skew = j.now - Date.now(); okAt = Date.now(); ready = true; failed = false;
+    pins = j.pins.concat(j.unconfirmed || []); if (EOC) { DEF = j.default_hours; HIDE = j.hide_days; } updated = j.updated_at; skew = j.now - Date.now(); okAt = Date.now(); ready = true; failed = false;
     if (EOC && history && view === 'list') history = (await call('/history')).events;
   } catch (e) { failed = true; if (e.status === 401) { me = null; ready = true; if (draft) err = 'Your sign-in ended. Sign in again. Your pin is still here.'; } }
 }

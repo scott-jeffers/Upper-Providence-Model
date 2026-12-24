@@ -34,7 +34,7 @@ test('a new pin gets a 24-hour timer and the public never sees notes or names', 
   assert.equal((await go('/public/pins')).j.pins.length, 1);
 });
 test('a lapsed pin stays public as unconfirmed until staff confirm or reopen it', async () => {
-  let p = (await go('/pins')).j.pins.find(q => q.pub); await db.prepare('UPDATE pins SET expires_at = ? WHERE id = ?').bind(Date.now() - 30 * 86400e3, p.id).run();
+  let p = (await go('/pins')).j.pins.find(q => q.pub); await db.prepare('UPDATE pins SET expires_at = ? WHERE id = ?').bind(Date.now() - 6.9 * 86400e3, p.id).run();
   let pub = (await go('/public/pins')).j; assert.equal(pub.pins.length, 0); assert.equal(pub.unconfirmed.length, 1);
   p = (await go('/pins/' + p.id, 'PATCH', {version: p.version, hours: 24, confirm: true})).j; pub = (await go('/public/pins')).j; assert.equal(pub.pins.length, 1);
   p = (await go('/pins/' + p.id, 'PATCH', {version: p.version, status: 'reopened'})).j; pub = (await go('/public/pins')).j; assert.equal(pub.pins.length + pub.unconfirmed.length, 0);
@@ -46,6 +46,19 @@ test('a stale edit is refused, and delete can be undone', async () => {
   p = (await go('/pins/' + p.id, 'PATCH', {version: ok.j.version, deleted: true})).j; assert.equal((await go('/public/pins')).j.pins.length, 0);
   assert.equal((await go('/pins/' + p.id, 'PATCH', {version: p.version, deleted: false})).s, 200); assert.equal((await go('/public/pins')).j.pins.length, 1);
   const log = (await go('/history')).j.events.map(e => e.action); assert.deepEqual(log.slice(0, 3), ['restored', 'deleted', 'edited']); assert.equal(log.filter(a => a === 'edited').length, 1);
+});
+test('a pin nobody updates leaves both maps 7 days after its timer, but is kept', async () => {
+  const p = (await go('/pins', 'POST', {...P, road: 'Forgotten Road'})).j, never = (await go('/pins', 'POST', {...P, road: 'No Timer Road', hours: 0})).j;
+  await db.prepare('UPDATE pins SET expires_at = ? WHERE id = ?').bind(Date.now() - 7.01 * 86400e3, p.id).run(); await db.prepare('UPDATE pins SET updated_at = 1 WHERE id = ?').bind(never.id).run();
+  const pub = (await go('/public/pins')).j, staff = (await go('/pins')).j; assert.equal(staff.default_hours, 24); assert.equal(staff.hide_days, 7);
+  for (const list of [pub.pins.concat(pub.unconfirmed), staff.pins]) { assert.ok(!list.some(q => q.id === p.id)); assert.ok(list.some(q => q.id === never.id)); }
+  assert.equal((await db.prepare('SELECT deleted, status FROM pins WHERE id = ?').bind(p.id).first()).deleted, 0); assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM events WHERE pin_id = ?').bind(p.id).first()).n, 1);
+  for (const id of [p.id, never.id]) await db.prepare('UPDATE pins SET pub = 0 WHERE id = ?').bind(id).run();
+});
+test('conditions are saved for closures and reopenings, not for edits, even when sources are down', async () => {
+  let rows; for (let i = 0; i < 60; i++) { rows = (await db.prepare('SELECT c.action, c.data, e.id FROM conditions c LEFT JOIN events e ON e.pin_id = c.pin_id AND e.at = c.at ORDER BY c.at').all()).results; if (rows.length >= 7) break; await new Promise(r => setTimeout(r, 500)); }
+  assert.deepEqual(rows.map(r => r.action).sort(), ['added', 'added', 'added', 'added', 'closed again', 'confirmed', 'reopened']);
+  for (const r of rows) { assert.ok(r.id); assert.ok(Array.isArray(JSON.parse(r.data).missing)); }
 });
 test('bad input is refused', async () => {
   for (const x of [{road: ' '}, {kind: 'x'}, {lng: 0}, {lat: '40.15'}, {hours: -1}, {hours: 9999}, {hours: 'a'}]) assert.equal((await go('/pins', 'POST', {...P, ...x})).s, 400, JSON.stringify(x));

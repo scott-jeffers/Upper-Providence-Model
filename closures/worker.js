@@ -2,10 +2,14 @@
 //   Public:  GET /api/public/pins              active pins marked public, without staff notes or names
 //   Staff:   POST /api/login, POST /api/logout, GET /api/me
 //            GET /api/pins, POST /api/pins, PATCH /api/pins/:id, GET /api/history
+import {record, RECORD_ON} from './conditions.js';
 const SESSION_HOURS = 12, MAX_FAILS = 8, FAIL_WINDOW = 15 * 60e3, COOKIE = '__Host-eoc';
 const AREA = {w: -75.7, e: -75.3, s: 40.0, n: 40.35};       // pins must fall around the township
 const REOPENED_KEEP = 7 * 86400e3;                          // staff list shows reopened roads for a week
-const DEFAULT_HOURS = 24, MAX_HOURS = 168;                  // timer: 0 hours = none. A pin past its timer stays, marked "not recently confirmed", until staff clear it
+// The two defaults to change if the township wants something else. The EOC page picks them up from here.
+const DEFAULT_HOURS = 24;                                   // a new pin's timer. Past it, the pin shows as "not recently confirmed"
+const HIDE_DAYS = 7;                                        // days after the timer runs out that an untouched pin leaves both maps. It stays in the database
+const MAX_HOURS = 168, HIDE_AFTER = HIDE_DAYS * 86400e3;    // longest timer staff can choose; 0 hours = no timer, so it never hides
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -79,12 +83,12 @@ async function login(req, env) {
   return json({name}, 200, {'set-cookie': `${COOKIE}=${b}.${await sign(env, b + '|' + salt)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`});
 }
 
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const path = url.pathname, method = req.method, now = Date.now();
   if (path === '/api/public/pins' && method === 'GET') {
     const [pins, lapsed, last] = await env.DB.batch([
       env.DB.prepare("SELECT id, kind, road, place, lng, lat, updated_at, expires_at FROM pins WHERE status = 'active' AND pub = 1 AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY updated_at DESC").bind(now),
-      env.DB.prepare("SELECT id, kind, road, place, lng, lat, updated_at, expires_at FROM pins WHERE status = 'active' AND pub = 1 AND deleted = 0 AND expires_at <= ? ORDER BY expires_at DESC").bind(now),
+      env.DB.prepare("SELECT id, kind, road, place, lng, lat, updated_at, expires_at FROM pins WHERE status = 'active' AND pub = 1 AND deleted = 0 AND expires_at <= ? AND expires_at > ? ORDER BY expires_at DESC").bind(now, now - HIDE_AFTER),
       env.DB.prepare('SELECT MAX(updated_at) AS t FROM pins WHERE pub = 1')]);
     // the live map is on another address, so any site may read this public list
     return json({now, updated_at: last.results[0].t, pins: pins.results, unconfirmed: lapsed.results}, 200, {'access-control-allow-origin': '*'});
@@ -98,8 +102,8 @@ async function api(req, env, url) {
   if (!who) throw new Fail(401, 'Sign in to the EOC.');
 
   if (path === '/api/pins' && method === 'GET') {
-    const r = await env.DB.prepare("SELECT * FROM pins WHERE deleted = 0 AND (status = 'active' OR updated_at > ?) ORDER BY updated_at DESC").bind(now - REOPENED_KEEP).all();
-    return json({now, pins: r.results.map(out)});
+    const r = await env.DB.prepare("SELECT * FROM pins WHERE deleted = 0 AND ((status = 'active' AND (expires_at IS NULL OR expires_at > ?)) OR (status = 'reopened' AND updated_at > ?)) ORDER BY updated_at DESC").bind(now - HIDE_AFTER, now - REOPENED_KEEP).all();
+    return json({now, default_hours: DEFAULT_HOURS, hide_days: HIDE_DAYS, pins: r.results.map(out)});
   }
   if (path === '/api/pins' && method === 'POST') {
     const o = await body(req), p = clean(o), id = crypto.randomUUID();
@@ -107,6 +111,7 @@ async function api(req, env, url) {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO pins (id, kind, status, road, place, note, pub, lng, lat, expires_at, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, p.kind, 'active', p.road, p.place, p.note, p.pub, p.lng, p.lat, p.expires_at, now, now, who),
       event(env, id, now, who, 'added', p)]);
+    ctx.waitUntil(record(env, id, now, 'added', p));
     return json(out(await env.DB.prepare('SELECT * FROM pins WHERE id = ?').bind(id).first()), 201);
   }
   const m = path.match(/^\/api\/pins\/([0-9a-f-]{36})$/);
@@ -122,6 +127,7 @@ async function api(req, env, url) {
       event(env, m[1], now, who, action, p)]);
     const cur = out(await env.DB.prepare('SELECT * FROM pins WHERE id = ?').bind(m[1]).first());
     if (!r.meta.changes) throw new Fail(409, `${cur.updated_by} changed this pin while you had it open.`, {pin: cur});
+    if (RECORD_ON.includes(action)) ctx.waitUntil(record(env, m[1], now, action, p));
     return json(cur);
   }
   if (path === '/api/history' && method === 'GET') {
@@ -132,10 +138,10 @@ async function api(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
-    try { return await api(req, env, url); }
+    try { return await api(req, env, url, ctx); }
     catch (e) {
       if (e instanceof Fail) return json({error: e.message, ...e.extra}, e.status);
       console.error(e); return json({error: 'Something went wrong. Try again.'}, 500);
