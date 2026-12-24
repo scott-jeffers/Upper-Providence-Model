@@ -19,3 +19,6 @@ This repository holds a HEC-RAS 7 2D flood model and a public flood-watch dashbo
 
 ## Disclaimer
 These are planning and screening results. They are not regulatory flood maps and do not replace FEMA Flood Insurance Rate Maps. In a real flood, follow official National Weather Service warnings and emergency management instructions.
+
+## License
+Free to use and share with credit to Scott Jeffers, not for commercial use. Our content is under CC BY-NC 4.0 and our code under PolyForm Noncommercial 1.0.0, with an extra permission for the township, Montgomery County and those working for them. Public data, photos and other people's software keep their own terms. See [LICENSE.md](LICENSE.md).
