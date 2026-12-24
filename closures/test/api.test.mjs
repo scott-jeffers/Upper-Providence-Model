@@ -55,6 +55,11 @@ test('a pin nobody updates leaves both maps 7 days after its timer, but is kept'
   assert.equal((await db.prepare('SELECT deleted, status FROM pins WHERE id = ?').bind(p.id).first()).deleted, 0); assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM events WHERE pin_id = ?').bind(p.id).first()).n, 1);
   for (const id of [p.id, never.id]) await db.prepare('UPDATE pins SET pub = 0 WHERE id = ?').bind(id).run();
 });
+test('township gauges are served to the live map', async () => {
+  const data = {gauges: {perk_arcola: {name: 'Arcola', latest: {t: new Date().toISOString(), stage: 7.1}}}};
+  await db.prepare('INSERT INTO township_gauges (id, tried_at, ok_at, data) VALUES (1, ?1, ?1, ?2)').bind(Date.now(), JSON.stringify(data)).run();
+  const r = await mf.fetch(O + '/api/public/township-gauges?t=1'); assert.equal(r.headers.get('access-control-allow-origin'), '*'); assert.deepEqual(await r.json(), data);
+});
 test('conditions are saved for closures and reopenings, not for edits, even when sources are down', async () => {
   let rows; for (let i = 0; i < 60; i++) { rows = (await db.prepare('SELECT c.action, c.data, e.id FROM conditions c LEFT JOIN events e ON e.pin_id = c.pin_id AND e.at = c.at ORDER BY c.at').all()).results; if (rows.length >= 7) break; await new Promise(r => setTimeout(r, 500)); }
   assert.deepEqual(rows.map(r => r.action).sort(), ['added', 'added', 'added', 'added', 'closed again', 'confirmed', 'reopened']);

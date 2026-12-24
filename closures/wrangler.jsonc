@@ -8,6 +8,7 @@
   "assets": {"directory": "_site", "binding": "ASSETS", "run_worker_first": ["/api/*"]},
   "d1_databases": [{"binding": "DB", "database_name": "flood-watch-pins-test", "database_id": "828c55ab-92cc-47fd-82cf-54e3da7495e9"}],
   "observability": {"enabled": true},
+  "triggers": {"crons": ["*/15 * * * *"]},   // township river gauges, for test and live
   // LIVE: the EOC page and the pins shown on the live map. Deployed from main by .github/workflows/pins-live.yml.
   "env": {"live": {
     "name": "flood-watch-pins",

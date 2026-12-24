@@ -18,6 +18,7 @@ The public map shows nothing about closures until a pin is posted, because "no c
 - `Dashboard/pins.js`, `Dashboard/pins.css`: the pins, used by the public map and the EOC page.
 - `worker.js`: the API. `schema.sql`: the D1 database. `wrangler.jsonc`: test at the top level, live under `env.live`.
 - `conditions.js`: saves river levels, recent rain and the NWS forecasts with each pin.
+- `gauges.js`: reads the township's Konect river gauges every 15 minutes (Cloudflare timer) and serves them at `/api/public/township-gauges`, for the map and for `conditions.js`. If that stops for 40 minutes it uses the copy that the GitHub Action still writes to `Dashboard/data/live/`, when that is newer.
 - `build.mjs`: builds `_site/` from `Dashboard/` (`node build.mjs` = test, `node build.mjs live` = live EOC page).
 - `web/eoc_notice.js`: the EOC page's opening notice. `eoc/` at the top of the repository is the short link.
 - `web/road_names.json` fills in the road name; road names © OpenStreetMap contributors (ODbL), from OpenFreeMap tiles.

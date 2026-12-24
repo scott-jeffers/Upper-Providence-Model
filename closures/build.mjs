@@ -10,8 +10,8 @@ for (const f of ['road_names.json', 'eoc_notice.js']) cpSync(new URL('web/' + f,
 
 let html = readFileSync(new URL('index.html', site), 'utf8');
 const swap = (from, to) => { const out = html.replace(from, to); if (out === html) throw new Error('index.html changed, cannot find: ' + from); html = out; };
-// township gauge readings are committed every 15 minutes on the live site, so read them there rather than from this copy
-swap('"live": "data/live/township_gauges.json"', `"live": "${SITE}Dashboard/data/live/township_gauges.json"`);
+// the test copy and the EOC page read the township gauges from their own server
+swap('https://flood-watch-pins.scott-jeffers.workers.dev/api/public/township-gauges', '/api/public/township-gauges');
 swap('</head>', '<meta name="robots" content="noindex,nofollow">\n</head>');
 const page = (mode, title) => { const h = html; if (mode === 'eoc') { swap('data-page="upper-providence" data-strip>', 'data-page="upper-providence" data-strip data-no-terms>'); swap('</body>', '<script src="eoc_notice.js"></script>\n</body>'); } swap(/window\.PINS=\{.*?\};/, `window.PINS=${JSON.stringify({mode, test: !LIVE})};`); swap(/<title>.*?<\/title>/, `<title>${LIVE ? '' : 'TEST: '}${title}</title>`); const out = html; html = h; return out; };
 writeFileSync(new URL('eoc.html', site), page('eoc', 'EOC road closures, Upper Providence'));

@@ -1,9 +1,9 @@
 // Records river, rain and forecast conditions at the moment a pin changes, to compare closures with conditions later.
 // It runs after staff already have their answer, so a slow or missing source never holds up or fails a save.
 // Each source is saved on its own: one that can't be reached is listed in "missing" and the rest are kept.
+import {townshipGauges} from './gauges.js';
 const NWPS = 'https://api.water.noaa.gov/nwps/v1/gauges/', USGS = 'https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?';
 const QPF = 'https://mapservices.weather.noaa.gov/vector/rest/services/precip/wpc_qpf/MapServer/';
-const TOWNSHIP = 'https://upper-providence.flood-atlas.com/Dashboard/data/live/township_gauges.json';
 const RIVERS = {PTNP1: 'Schuylkill River at Pottstown', GRAP1: 'Perkiomen Creek at Graterford'};
 const RAIN = {'01472000': 'Pottstown', '01473000': 'Graterford', '01473500': 'Norristown'};
 const HOUR = 3600e3, TIMEOUT = 8000, RETRY_AFTER = 3000;
@@ -38,7 +38,7 @@ const SOURCES = {
   }]),
   alerts: [['active', async (get, at, pin) => (await get(`https://api.weather.gov/alerts/active?point=${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}`)).features
     .map(({properties: p}) => ({event: p.event, severity: p.severity, sent: p.sent, ends: p.ends || p.expires, headline: p.headline}))]],
-  township_gauges: [['latest', async get => Object.fromEntries(Object.entries((await get(TOWNSHIP)).gauges).map(([k, g]) => [k, {name: g.name, at: g.latest?.t, stage_ft: g.latest?.stage, datum_navd88: g.datum_navd88}]))]]
+  township_gauges: [['latest', async (get, at, pin, township) => Object.fromEntries(Object.entries((await township()).gauges).map(([k, g]) => [k, {name: g.name, at: g.latest?.t, stage_ft: g.latest?.stage, datum_navd88: g.datum_navd88}]))]]
 };
 
 async function getJSON(url) {
@@ -46,17 +46,17 @@ async function getJSON(url) {
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
-export async function collect(pin, at, get = getJSON, wait = RETRY_AFTER) {
+export async function collect(pin, at, township, get = getJSON, wait = RETRY_AFTER) {
   const data = {v: 1, missing: []};
   await Promise.all(Object.entries(SOURCES).flatMap(([group, list]) => { data[group] = {}; return list.map(async ([key, read]) => {
     for (let tries = 1; ; tries++) {
-      try { data[group][key] = await read(get, at, pin); return; }
+      try { data[group][key] = await read(get, at, pin, township); return; }
       catch (e) { if (tries === 2) { data.missing.push(`${group}.${key}: ${String(e.message || e).slice(0, 80)}`); return; } await new Promise(r => setTimeout(r, wait)); }
     }
   }); }));
   return data;
 }
 export async function record(env, pinId, at, action, pin) {
-  try { await env.DB.prepare('INSERT OR IGNORE INTO conditions (pin_id, at, action, data) VALUES (?, ?, ?, ?)').bind(pinId, at, action, JSON.stringify(await collect(pin, at))).run(); }
+  try { await env.DB.prepare('INSERT OR IGNORE INTO conditions (pin_id, at, action, data) VALUES (?, ?, ?, ?)').bind(pinId, at, action, JSON.stringify(await collect(pin, at, () => townshipGauges(env)))).run(); }
   catch (e) { console.error('conditions not saved', e); }
 }

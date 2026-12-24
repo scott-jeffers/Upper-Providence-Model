@@ -1,8 +1,10 @@
 // Road closure pins: a small API over D1. The map itself is served as static files next to it.
 //   Public:  GET /api/public/pins              active pins marked public, without staff notes or names
+//            GET /api/public/township-gauges   latest readings from the township's river gauges, read every 15 minutes
 //   Staff:   POST /api/login, POST /api/logout, GET /api/me
 //            GET /api/pins, POST /api/pins, PATCH /api/pins/:id, GET /api/history
 import {record, RECORD_ON} from './conditions.js';
+import {townshipGauges, updateGauges} from './gauges.js';
 const SESSION_HOURS = 12, MAX_FAILS = 8, FAIL_WINDOW = 15 * 60e3, COOKIE = '__Host-eoc';
 const AREA = {w: -75.7, e: -75.3, s: 40.0, n: 40.35};       // pins must fall around the township
 const REOPENED_KEEP = 7 * 86400e3;                          // staff list shows reopened roads for a week
@@ -93,6 +95,7 @@ async function api(req, env, url, ctx) {
     // the live map is on another address, so any site may read this public list
     return json({now, updated_at: last.results[0].t, pins: pins.results, unconfirmed: lapsed.results}, 200, {'access-control-allow-origin': '*'});
   }
+  if (path === '/api/public/township-gauges' && method === 'GET') return json(await townshipGauges(env), 200, {'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60'});
   if (method !== 'GET' && req.headers.get('origin') !== url.origin) throw new Fail(403, 'Open the EOC page itself to make changes.');
   if (path === '/api/login' && method === 'POST') return login(req, env);
   if (path === '/api/logout' && method === 'POST') return json({ok: true}, 200, {'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`});
@@ -138,6 +141,7 @@ async function api(req, env, url, ctx) {
 }
 
 export default {
+  async scheduled(event, env) { await updateGauges(env); },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);

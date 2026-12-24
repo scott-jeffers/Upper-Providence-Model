@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS conditions (
   data TEXT NOT NULL,
   PRIMARY KEY (pin_id, at)
 );
+-- one row: the latest township gauge readings (see gauges.js). ok_at = last time both gauges were read
+CREATE TABLE IF NOT EXISTS township_gauges (id INTEGER PRIMARY KEY CHECK (id = 1), tried_at INTEGER, ok_at INTEGER, data TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (ip TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_ip ON attempts (ip, at);
