@@ -974,25 +974,25 @@ async function loadTownship() {
   if (!SITE.township) return;
   try { if (!TWP.model) TWP.model = await getJSON(SITE.township.model + '?v=' + SITE.v); TWP.live = await getJSON(SITE.township.live + '?t=' + Math.floor(Date.now() / 3e5)); } catch (e) { TWP.live = null; }
   if (map.getSource('twp')) map.getSource('twp').setData({type: 'FeatureCollection', features: twpKeys().map(k => { const g = TWP.live.gauges[k], s = twpStatus(k);
-    return {type: 'Feature', geometry: {type: 'Point', coordinates: [g.lon, g.lat]}, properties: {k, color: !s || !s.fresh ? '#94a3b8' : s.high ? '#f08a24' : '#17698f', label: s ? s.stage.toFixed(1) + ' ft' : ''}}; })});
+    return {type: 'Feature', geometry: {type: 'Point', coordinates: [g.lon, g.lat]}, properties: {k, color: !s || !s.fresh ? '#94a3b8' : s.high ? '#f08a24' : s.bank ? '#f5c400' : '#17698f', label: s ? s.stage.toFixed(1) + ' ft' : ''}}; })});
 }
 function twpStatus(k) {
   const g = TWP.live && TWP.live.gauges[k], m = TWP.model && TWP.model.gauges[k];
   if (!g || !g.latest) return null;
   const ageH = (Date.now() - new Date(g.latest.t)) / 36e5, stage = g.latest.stage, fresh = ageH <= 6;
-  let label = '', up = null, high = false;
+  let label = '', up = null, high = false, bank = false;          // bank: over the modeled bankfull level, not yet at the 2-year level
   if (m) { const L = m.ladder, i = L.findIndex(r => r.stage > stage);
     if (i === 0) label = 'below the modeled bankfull level';
     else if (i < 0) { up = L[L.length - 1]; label = `above the modeled ${LADDER_NAME[up.id]} river level`; high = true; }
-    else { up = L[i]; label = `between the modeled ${LADDER_NAME[L[i - 1].id]} and ${LADDER_NAME[up.id]} river levels`; high = i > 1; } }
+    else { up = L[i]; label = `between the modeled ${LADDER_NAME[L[i - 1].id]} and ${LADDER_NAME[up.id]} river levels`; high = i > 1; bank = i === 1; } }
   const datum = (g.datum_navd88 != null ? g.datum_navd88 : m && m.datum_navd88);
-  return {g, m, ageH, stage, fresh, label, up, high, elev: datum != null ? stage + datum : null};
+  return {g, m, ageH, stage, fresh, label, up, high, bank, elev: datum != null ? stage + datum : null};
 }
 function twpRow(k) {
   const s = twpStatus(k), g = TWP.live.gauges[k];
   const meta = !s ? 'no readings' : s.fresh ? (s.elev != null ? `water at ${s.elev.toFixed(1)} ft NAVD88 · ` : '') + s.label : `not reporting since ${new Date(s.g.latest.t).toLocaleDateString([], {month: 'short', day: 'numeric'})}`;
   return `<button class="grow" data-twp="${k}"><div><div class="nm">${esc(g.name.replace(/ Bridge$/, ''))}</div><div class="meta">Township gauge · ${meta}</div></div>
-    <div class="rt"><div class="st">${s ? s.stage.toFixed(1) + ' ft' : '–'}</div><span class="cat ${!s || !s.fresh ? 'none' : s.high ? 'minor' : ''}">${!s || !s.fresh ? 'Offline' : s.high ? 'High' : 'Normal'}</span></div></button>`;
+    <div class="rt"><div class="st">${s ? s.stage.toFixed(1) + ' ft' : '–'}</div><span class="cat ${!s || !s.fresh ? 'none' : s.high ? 'minor' : s.bank ? 'action' : ''}">${!s || !s.fresh ? 'Offline' : s.high ? 'High' : s.bank ? 'Above bankfull' : 'Normal'}</span></div></button>`;
 }
 function sparkSVG(series) {
   if (!series || series.length < 2) return '';
