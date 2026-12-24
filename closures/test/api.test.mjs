@@ -22,6 +22,10 @@ test('sign-in checks the code and sets a protected cookie', async () => {
   for (const w of ['HttpOnly', 'Secure', 'SameSite=Strict']) assert.ok(r.c.includes(w)); cookie = r.c.split(';')[0];
   assert.equal((await go('/me')).j.name, 'Pat');
 });
+test('only the public list can be read from another site', async () => {
+  const acao = async path => (await mf.fetch(O + '/api' + path, {headers: {origin: 'https://upper-providence.flood-atlas.com', cookie}})).headers.get('access-control-allow-origin');
+  assert.equal(await acao('/public/pins'), '*'); assert.equal(await acao('/pins'), null); assert.equal(await acao('/me'), null);
+});
 test('a new pin gets a 24-hour timer and the public never sees notes or names', async () => {
   const r = await go('/pins', 'POST', P); assert.equal(r.s, 201); assert.ok(Math.abs(r.j.expires_at - Date.now() - 24 * 3600e3) < 5000);
   const pub = (await go('/public/pins', 'GET', null, {cookie: ''})).j; assert.equal(pub.pins.length, 1);

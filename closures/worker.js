@@ -86,7 +86,8 @@ async function api(req, env, url) {
       env.DB.prepare("SELECT id, kind, road, place, lng, lat, updated_at, expires_at FROM pins WHERE status = 'active' AND pub = 1 AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY updated_at DESC").bind(now),
       env.DB.prepare("SELECT id, kind, road, place, lng, lat, updated_at, expires_at FROM pins WHERE status = 'active' AND pub = 1 AND deleted = 0 AND expires_at <= ? ORDER BY expires_at DESC").bind(now),
       env.DB.prepare('SELECT MAX(updated_at) AS t FROM pins WHERE pub = 1')]);
-    return json({now, updated_at: last.results[0].t, pins: pins.results, unconfirmed: lapsed.results});
+    // the live map is on another address, so any site may read this public list
+    return json({now, updated_at: last.results[0].t, pins: pins.results, unconfirmed: lapsed.results}, 200, {'access-control-allow-origin': '*'});
   }
   if (method !== 'GET' && req.headers.get('origin') !== url.origin) throw new Fail(403, 'Open the EOC page itself to make changes.');
   if (path === '/api/login' && method === 'POST') return login(req, env);

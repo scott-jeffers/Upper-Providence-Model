@@ -1,7 +1,8 @@
-/* Road closure pins for the Flood Watch map. window.PINS.mode is 'public' (read only) or 'eoc' (staff can add and edit). */
+/* Road closure pins for the Flood Watch map. window.PINS = {mode, api, test}: mode is 'public' (read only) or 'eoc' (staff can
+   add and edit), api is where the pins are kept, test shows the TEST label. The server and the EOC page are in closures/. */
 (function () {
 'use strict';
-const EOC = (window.PINS || {}).mode === 'eoc', map = window.__map, wrap = document.getElementById('mapWrap');
+const CFG = window.PINS || {}, EOC = CFG.mode === 'eoc', API = CFG.api || '/api', map = window.__map, wrap = document.getElementById('mapWrap');
 const POLL = EOC ? 15e3 : 30e3, STALE = 3 * 60e3, SOON = 60 * 60e3;
 const HOURS = [[6, '6 hours'], [12, '12 hours'], [24, '24 hours'], [48, '2 days'], [0, 'No timer']];
 const KIND = {barricade: 'Barricade placed', closed: 'Road closed'}, COLOR = {barricade: '#b84e00', closed: '#b3201a'};
@@ -26,12 +27,12 @@ const left = ms => { const m = Math.max(1, Math.round(ms / 60e3)); return m < 60
 
 const box = document.createElement('section'); box.id = 'rc'; box.setAttribute('aria-label', 'Road closures');
 document.getElementById('scroll').prepend(box);
-const test = document.createElement('div'); test.className = 'rc-test'; test.textContent = 'TEST: these are not real closures'; document.querySelector('.brand .sub').replaceWith(test);
+if (CFG.test) { const test = document.createElement('div'); test.className = 'rc-test'; test.textContent = 'TEST: these are not real closures'; document.querySelector('.brand .sub').replaceWith(test); }
 
 async function call(path, method, data) {
   let r;
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15e3);
-  try { r = await fetch('/api' + path, {method: method || 'GET', cache: 'no-store', signal: ctl.signal, headers: data ? {'content-type': 'application/json'} : {}, body: data ? JSON.stringify(data) : undefined}); }
+  try { r = await fetch(API + path, {method: method || 'GET', cache: 'no-store', signal: ctl.signal, headers: data ? {'content-type': 'application/json'} : {}, body: data ? JSON.stringify(data) : undefined}); }
   catch { throw Object.assign(new Error('No connection. Nothing was saved. Try again.'), {status: 0}); }
   finally { clearTimeout(t); }
   const j = await r.json().catch(() => ({}));
@@ -164,9 +165,10 @@ const item = (p, extra) => {
 const staleNote = () => failed && (!okAt || Date.now() - okAt > STALE) ? `<p class="rc-err" role="alert">${okAt ? `Closures have not updated since ${clock(okAt + skew)}. They may be out of date.` : 'Closures can\'t be loaded right now. Roads may be closed.'}</p>` : '';
 
 function publicHTML() {
-  if (!ready) return failed ? staleNote() : '<p class="rc-sub">Loading road closures…</p>';
+  // With nothing posted the section stays hidden: "no closures" could be read as "all roads are open".
+  if (!ready || !pins.length) return staleNote();
   const act = pins.filter(p => !lapsed(p)), old = pins.filter(lapsed), n = act.length;
-  return `<div class="rc-head"><h2>${n ? n + ' road closure' + (n > 1 ? 's' : '') : 'No confirmed road closures'}</h2>${updated ? `<span class="rc-sub">Updated ${when(updated)}</span>` : ''}</div>${staleNote()}
+  return `<div class="rc-head"><h2>${n ? n + ' road closure' + (n > 1 ? 's' : '') : 'Road closures'}</h2>${updated ? `<span class="rc-sub">Updated ${when(updated)}</span>` : ''}</div>${staleNote()}
     <p class="rc-warn"><b>Never drive around a barricade.</b> A road that isn't listed can still be flooded.</p>
     ${n ? `<div class="rc-list">${act.map(p => item(p)).join('')}</div>` : ''}
     ${old.length ? `<h3>Not recently confirmed</h3><p class="rc-sub">Don't assume these are open.</p><div class="rc-list">${old.map(p => item(p)).join('')}</div>` : ''}`;

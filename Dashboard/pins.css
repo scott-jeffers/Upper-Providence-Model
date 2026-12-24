@@ -1,6 +1,7 @@
 /* Road closure pins, on top of style.css */
 .rc-test{display:inline-block;margin-top:4px;background:#fff3bf;color:#4d3d00;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:6px}
 #rc{padding:16px 18px 4px;display:flex;flex-direction:column;gap:12px}
+#rc:empty{display:none}
 #rc h2{margin:0;font-size:18px;font-weight:600;line-height:1.25}
 #rc h3{margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink2)}
 #rc p{margin:0}
@@ -59,3 +60,13 @@
 .rc-toast button{min-height:42px;padding:0 13px;border:0;border-radius:8px;background:#2c4257;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
 #rc button:focus-visible,.rc-pin:focus-visible,.rc-bar button:focus-visible{outline:3px solid var(--river);outline-offset:2px}
 @media (max-width:760px){#rc{padding:14px 14px 2px;order:2}}
+/* EOC opening notice (closures/web/eoc_notice.js) */
+.rc-notice{box-sizing:border-box;width:min(36rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);margin:auto;padding:clamp(1.25rem,4vw,2rem) clamp(1.25rem,4vw,2rem) 0;overflow-y:auto;border:0;border-radius:12px;background:#fff;color:#13263a;font-size:16px;line-height:1.5}
+.rc-notice::backdrop{background:#13263a;opacity:.6}
+.rc-notice h2{margin:0;font-size:22px;line-height:1.25}
+.rc-notice h2:focus{outline:none}
+.rc-notice ul{margin:14px 0;padding-left:1.2em}
+.rc-notice li{margin-top:8px}
+.rc-notice a{color:inherit}
+.rc-notice div{position:sticky;bottom:0;padding:12px 0 clamp(1rem,4vw,1.75rem);background:#fff}
+.rc-notice button{width:100%}
