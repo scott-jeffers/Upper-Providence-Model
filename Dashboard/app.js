@@ -225,7 +225,7 @@ const LAYERS = [
   {group: 'Gauges and reference'},
   {id: 'gauges', name: 'Stream gauges (live)', sw: '#2e9e6b', on: true, add: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], true), rm: () => vis(['gauges', 'gauges-l', 'twp', 'twp-l'], false)},
   ...(SITE.cams ? [{id: 'rcams', name: 'River cameras (USGS)', sw: '#0e7490', on: true, add: () => vis(['rcams', 'rcams-l'], true), rm: () => vis(['rcams', 'rcams-l'], false)},
-    {id: 'tcams', name: 'Road cameras', sw: '#475569', add: () => { loadRoadCams(); vis('tcams', true); }, rm: () => vis('tcams', false)}] : []),
+    {id: 'tcams', name: 'Road cameras', sw: '#475569', add: () => { loadRoadCams(); vis('tcams', true); roadCamLabel(); }, rm: () => { vis('tcams', false); roadCamLabel(); }}] : []),
   {id: 'fema', name: 'FEMA flood zones', sw: 'rgba(0,120,255,.45)', add: () => vis(['fema', 'femaLo'], true), rm: () => vis(['fema', 'femaLo'], false)},
   ...(HAS_PIPES ? [{id: 'pipes', more: 1, name: 'Storm sewers (modeled)', sw: '#c4b5fd', add: () => vis('pipes', true), rm: () => vis('pipes', false)}, {id: 'outfalls', more: 1, name: 'Storm sewer outfalls', sw: '#6d28d9', add: () => vis('outfalls', true), rm: () => vis('outfalls', false)}] : []),
   {id: 'allx', more: 1, name: 'All modeled road crossings', sw: '#e2e8f0', add: () => vis('allx', true), rm: () => vis('allx', false)},
@@ -1138,26 +1138,47 @@ async function loadRoadCams() {
     const j = await (await fetch(`${C.relay}?lat=${C.lat}&lon=${C.lon}&radius=${C.radius}&limit=50`)).json();
     camData.road = (j.webcams || []).map(w => ({id: w.id, name: w.title, lat: w.lat, lon: w.lon, kind: 'road', thumb: w.thumb, image: w.image, width: w.width, height: w.height, link: w.link, updated: w.updated, credit: 'Windy webcams'}));
   } catch (e) { camData.road = []; roadAt = 0; }
-  map.getSource('camsT').setData({type: 'FeatureCollection', features: camData.road.map((c, i) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [c.lon, c.lat]}, properties: {i}}))});
-  const b = $('roadCamBtn'); if (b) b.textContent = state.tcams ? `Hide road cameras (${camData.road.length})` : 'Show road cameras on the map';
+  renderRoadCams();
+  const src = map.getSource('camsT'); if (!src) roadAt = 0;   // map still loading: the first refresh fetches again and adds the dots
+  else src.setData({type: 'FeatureCollection', features: camData.road.map((c, i) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [c.lon, c.lat]}, properties: {i}}))});
+  roadCamLabel();
 }
+function roadCamLabel() { const b = $('roadCamBtn'), n = camData.road.length; if (b) b.textContent = state.tcams ? `Hide road cameras${n ? ` (${n})` : ''}` : 'Show road cameras on the map'; }
 function camPopup(c) {
   if (!c) return; document.querySelectorAll('.maplibregl-popup').forEach(p => p.remove());
   new maplibregl.Popup({maxWidth: '360px', className: 'campop'}).setLngLat([c.lon, c.lat]).setHTML(
     `<div class="pp-t">${esc(c.name)}</div><a href="${c.link}" target="_blank" rel="noopener"><img class="camimg" src="${c.image}" alt="Latest camera image: ${esc(c.name)}"${c.width ? ` width="${c.width}" height="${c.height}"` : ''}></a>
      <div class="pp-m">${c.updated ? agoTxt(c.updated) + ' · ' : ''}<a href="${c.link}" target="_blank" rel="noopener">${c.kind === 'road' ? 'View on Windy' : 'Open in USGS HIVIS'}</a> · ${c.credit}</div>`).addTo(map);
 }
+function showCam(c, layer) {
+  if (!state[layer]) toggle(layer, true);
+  map.easeTo({center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, Math.min(200, map.getContainer().clientHeight * .28)]}); camPopup(c); if (isPhone()) scrollTo({top: 0, behavior: 'smooth'});
+}
+// Windy names most cameras after the township only, so the list is grouped by town, nearest town first
+function renderRoadCams() {
+  const box = $('roadCamList'); if (!box) return; const n = camData.road.length;
+  $('roadCamCount').textContent = n ? `(${n})` : '';
+  if (!n) { box.innerHTML = `<p class="hint">${roadAt ? 'No road cameras found nearby.' : 'Road cameras did not load. Close and reopen this list to try again.'}</p>`; return; }
+  const C = SITE.cams, dist = c => Math.hypot(c.lat - C.lat, (c.lon - C.lon) * Math.cos(C.lat * Math.PI / 180)), towns = new Map();
+  camData.road.map((c, i) => ({c, i})).sort((a, b) => dist(a.c) - dist(b.c)).forEach(o => {
+    const m = String(o.c.name || '').match(/^([^:›]*)(?:[:›]\s*(.*))?$/) || [], town = (m[1] || '').trim() || 'Other';
+    if (!towns.has(town)) towns.set(town, []); towns.get(town).push({...o, at: m[2] || ''});
+  });
+  box.innerHTML = [...towns].map(([t, a]) => `<h3>${esc(t)}</h3><div class="rcgrid">${a.map(({c, i, at}) => `<div class="rcam"><button data-i="${i}" aria-label="Show on the map: ${esc(c.name)}"><img src="${esc(c.thumb)}" alt="" loading="lazy" width="200" height="112" onerror="this.closest('.rcam').classList.add('noimg')"></button>${at ? `<b>${esc(at)}</b>` : ''}<span>${c.updated ? agoTxt(c.updated) + ' · ' : ''}<a href="${esc(c.link)}" target="_blank" rel="noopener">Windy</a></span></div>`).join('')}</div>`).join('');
+  box.querySelectorAll('button').forEach(b => b.onclick = () => showCam(camData.road[+b.dataset.i], 'tcams'));
+}
 function renderCams() {
   const box = $('camStrip'); if (!box) return;
   box.innerHTML = camData.river.map((c, i) => `<button class="cam" data-i="${i}"><img src="${c.thumb}" alt="" loading="lazy" width="160" height="90" onerror="this.closest('.cam').hidden=true"><span>${esc(c.short || c.name)}</span></button>`).join('');
-  box.querySelectorAll('.cam').forEach(b => b.onclick = () => { const c = camData.river[+b.dataset.i]; if (!state.rcams) toggle('rcams', true); map.easeTo({center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, Math.min(200, map.getContainer().clientHeight * .28)]}); camPopup(c); if (isPhone()) scrollTo({top: 0, behavior: 'smooth'}); });
+  box.querySelectorAll('.cam').forEach(b => b.onclick = () => showCam(camData.river[+b.dataset.i], 'rcams'));
 }
 (function camUI() {
   if (!SITE.cams) return;
   const sec = document.createElement('section'); sec.className = 'pane camsbox';
-  sec.innerHTML = `<h2 class="h">River cameras${SIMPLE ? '' : ' <span class="hint">USGS, new image about every 15 min</span>'}</h2><div class="camstrip" id="camStrip"></div>${SITE.cams.relay ? '<button class="linkbtn" id="roadCamBtn">Show road cameras on the map</button>' : ''}`;
+  sec.innerHTML = `<h2 class="h">River cameras${SIMPLE ? '' : ' <span class="hint">USGS, new image about every 15 min</span>'}</h2><div class="camstrip" id="camStrip"></div>${SITE.cams.relay ? '<button class="linkbtn" id="roadCamBtn">Show road cameras on the map</button><details class="roadcams" id="roadCams"><summary>Road camera images <span id="roadCamCount"></span></summary><div class="rclist" id="roadCamList"><p class="hint">Loading…</p></div></details>' : ''}`;
   if (SIMPLE) $('pane-flood').after(sec); else { const ng = $('nowGauges'); ng.after(sec); sec.classList.remove('pane'); }
-  const rb = $('roadCamBtn'); if (rb) rb.onclick = () => { toggle('tcams', !state.tcams); loadRoadCams().then(() => { rb.textContent = state.tcams ? `Hide road cameras (${camData.road.length})` : 'Show road cameras on the map'; }); };
+  const rb = $('roadCamBtn'); if (rb) rb.onclick = () => { toggle('tcams', !state.tcams); };
+  const rd = $('roadCams'); if (rd) rd.ontoggle = () => { if (rd.open) loadRoadCams(); };
 })();
 
 // ------------------------------------------------------------------ exports
@@ -1187,7 +1208,7 @@ async function refreshAll() {
   $('btnRefresh').classList.add('spin'); $('updated').textContent = 'Updating…';
   RADAR.forEach((f, i) => { const s = map.getSource('radar' + i); if (s) s.setTiles([IEM + f + '/{z}/{x}/{y}.png?_=' + Date.now()]); });
   await Promise.all([loadPastRain(), loadQpf(), loadAlerts(), loadGauges(), loadTownship()]); loadRiverCams();
-  if ($('rainSum')) { const v = id => ($(id).querySelector('.v') || {}).textContent || '–'; $('rainSum').textContent = `${v('past1')} last day · ${v('qpf24')} next day`; } if (state.tcams) loadRoadCams();
+  if ($('rainSum')) { const v = id => ($(id).querySelector('.v') || {}).textContent || '–'; $('rainSum').textContent = `${v('past1')} last day · ${v('qpf24')} next day`; } if (state.tcams || ($('roadCams') && $('roadCams').open)) loadRoadCams();
   renderNowGauges(); renderGaugePick();
   computeStatus();
   if ($('autoMatch').checked || !scen) await applyAuto();
