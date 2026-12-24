@@ -60,9 +60,23 @@ These keep their own terms, and nothing here limits the rights those terms give 
 
 A license covers the work itself: the files, words, drawings and code. It does not cover facts, ideas or methods. Anyone may study how this was done and write their own version.
 
+## Terms for using the website
+
+The website asks each visitor to agree to these once. Terms of December 24, 2026. By agreeing, a visitor accepts that:
+
+- This is not engineering work or engineering advice, and this is not a government website.
+- You will not use anything here for design, permitting, construction or decisions in an emergency.
+- You will follow the licenses: free to use with credit, and not for commercial use without written permission from Anthropocene Engineering, LLC. The communities covered here, their counties and those working for them have the extra permission on this page.
+- Everything here is provided as it is, without warranties of any kind. It may be incomplete, out of date or wrong.
+- As far as the law allows, you will not hold Anthropocene Engineering, LLC or Scott Jeffers liable, or bring a claim against them, over anything on this site or your use of it.
+
+These terms are for using the website. They do not take away any right the licenses give you, or any right the law does not let you give up. Data, photos and software made by others keep their own terms.
+
+Your answer is kept in your own browser, in a cookie so that one answer covers all of Flood Atlas. It holds only the date of these terms and nothing about you. You are asked again if these terms change or your browser clears the cookie.
+
 ## Not a substitute for engineering advice
 
-This is planning information made from public data and computer models. It is a working draft and independent work, not the township's. It is not engineering advice, and nothing in it is signed or sealed by a professional engineer unless it says so. Using it does not make anyone here your engineer.
+This is planning information made from public data and computer models. It is a working draft and independent work, not the township's. It is not engineering work or engineering advice, it must not be used for design, permitting or construction, and nothing in it is signed or sealed by a professional engineer unless it says so. Using it does not make anyone here your engineer.
 
 Do not rely on it for design, construction, permits, insurance, buying or selling property, or decisions in an emergency. Have a professional engineer licensed in Pennsylvania review anything here before you act on it. For official flood zones, use FEMA's maps. During a flood, follow your local emergency officials.
 
