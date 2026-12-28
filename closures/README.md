@@ -25,7 +25,7 @@ The public map shows nothing about closures until a pin is posted, because "no c
 
 ## What is kept
 Nothing is erased: a deleted or reopened pin is only marked, and `events` keeps a full copy of the pin at every change.
-When a pin is added, confirmed, closed again or reopened, `conditions` gets one row of JSON: river stage, flow and NWS river forecast (Pottstown, Graterford), rain in the last 1, 6 and 24 hours (three USGS gauges), NWS forecast rain at the pin (6, 24 and 72 hours), active NWS alerts, and the township gauges.
+When a pin is added, confirmed, closed again or reopened, `conditions` gets one row of JSON: river stage, flow and NWS river forecast (Pottstown, Graterford), rain in the last 1, 6 and 24 hours (three USGS gauges), NWS forecast rain at the pin (next 6, 24 and 72 hours), active NWS alerts, and the township gauges. In rows with `"v": 1`, the forecast amounts labeled `in_next_24h` and `in_next_72h` started when the 6-hour window ended, not at the pin time, and are map steps rather than exact amounts. Rows with `"v": 2` count from the pin time.
 It is fetched after the save has answered. A source that can't be reached is tried twice, then listed under `missing`.
 The time is when staff entered the pin, which can be later than when the road closed. Join to `events` on `pin_id` and `at`.
 
