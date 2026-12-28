@@ -12,6 +12,29 @@ export const RECORD_ON = ['added', 'confirmed', 'closed again', 'reopened'];
 const good = v => typeof v === 'number' && v > -900 ? v : null;     // NWS writes -999 and -9999 for "no reading"
 const iso = t => new Date(t).toISOString();
 
+// The NWS local forecast grid gives amounts for about 3 days. The WPC national map's 6-hour blocks fill in past its end.
+// WPC amounts are map steps (0.10, 0.25, 0.50...), so "wpc_from" says where they start. "covered_to" is where the forecast ends.
+async function forecastRain(get, at, pin) {
+  const grid = (await get((await get(`https://api.weather.gov/points/${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}`)).properties.forecastGridData)).properties;
+  const segs = grid.quantitativePrecipitation.values.map(x => {
+    const [a, d] = x.validTime.split('/'), m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?$/.exec(d), t = Date.parse(a);
+    return {a: t, b: t + ((+m[1] || 0) * 24 + (+m[2] || 0)) * HOUR, v: (x.value || 0) / 25.4};     // mm to inches
+  });
+  if (!segs.length) throw new Error('no rain forecast');
+  const gridEnd = Math.max(...segs.map(s => s.b)); let end = gridEnd;
+  if (gridEnd < at + 72 * HOUR) {
+    const q = new URLSearchParams({geometry: `${pin.lng},${pin.lat}`, geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:11,13,14,15,16,17,18,19,20,21,22,23,24,25', tolerance: '0', mapExtent: [pin.lng - .1, pin.lat - .1, pin.lng + .1, pin.lat + .1].join(), imageDisplay: '400,400,96', returnGeometry: 'false', f: 'json'});
+    const j = await get(QPF + 'identify?' + q).catch(() => null), utc = s => Date.parse(s.replace(' ', 'T') + 'Z');
+    if (Array.isArray(j?.results)) {
+      const all = j.results.map(({layerId, attributes: r}) => ({layerId, a: utc(r['Start Time']), b: utc(r['End Time']), v: +r.QPF})), week = all.find(r => r.layerId === 11);
+      all.filter(r => r.layerId !== 11 && r.b > gridEnd).forEach(r => { const a = Math.max(r.a, gridEnd); segs.push({a, b: r.b, v: r.v * (r.b - a) / (r.b - r.a)}); });
+      end = Math.max(gridEnd, week ? week.a + 72 * HOUR : at + 72 * HOUR);     // no 7-day area at the pin: no rain on the map
+    }
+  }
+  const sum = h => +segs.reduce((t, s) => t + s.v * Math.max(0, Math.min(s.b, at + h * HOUR) - Math.max(s.a, at)) / (s.b - s.a), 0).toFixed(2);
+  return {in_6h: sum(6), in_24h: sum(24), in_72h: sum(72), updated: grid.updateTime, wpc_from: end > gridEnd ? iso(gridEnd) : null, covered_to: iso(Math.min(end, at + 72 * HOUR))};
+}
+
 const SOURCES = {
   // observed stage and flow, and the NWS river forecast as it stood at this moment
   rivers: Object.keys(RIVERS).map(id => [id, async (get, at) => {
@@ -29,13 +52,8 @@ const SOURCES = {
     const sum = h => +v.filter(([t]) => t > at - h * HOUR).reduce((a, [, x]) => a + x, 0).toFixed(2);
     return {name: RAIN[id], last_reading: iso(Math.max(...v.map(x => x[0]))), in_1h: sum(1), in_6h: sum(6), in_24h: sum(24)};
   }]),
-  // NWS forecast rain at the pin itself
-  rain_forecast: [['in_next_6h', 7], ['in_next_24h', 1], ['in_next_72h', 9]].map(([k, layer]) => [k, async (get, at, pin) => {
-    const q = new URLSearchParams({geometry: `${pin.lng},${pin.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: 'qpf,issue_time', returnGeometry: 'false', f: 'json'});
-    const j = await get(`${QPF}${layer}/query?${q}`); if (!Array.isArray(j.features)) throw new Error('no answer');
-    const top = j.features.map(f => f.attributes).sort((a, b) => b.qpf - a.qpf)[0];
-    return {inches: top ? top.qpf : 0, issued_utc: top ? top.issue_time : null};
-  }]),
+  // NWS forecast rain at the pin itself, counted from this moment
+  rain_forecast: [['next', forecastRain]],
   alerts: [['active', async (get, at, pin) => (await get(`https://api.weather.gov/alerts/active?point=${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}`)).features
     .map(({properties: p}) => ({event: p.event, severity: p.severity, sent: p.sent, ends: p.ends || p.expires, headline: p.headline}))]],
   township_gauges: [['latest', async (get, at, pin, township) => Object.fromEntries(Object.entries((await township()).gauges).map(([k, g]) => [k, {name: g.name, at: g.latest?.t, stage_ft: g.latest?.stage, datum_navd88: g.datum_navd88}]))]]
@@ -47,7 +65,7 @@ async function getJSON(url) {
   return r.json();
 }
 export async function collect(pin, at, township, get = getJSON, wait = RETRY_AFTER) {
-  const data = {v: 1, missing: []};
+  const data = {v: 2, missing: []};
   await Promise.all(Object.entries(SOURCES).flatMap(([group, list]) => { data[group] = {}; return list.map(async ([key, read]) => {
     for (let tries = 1; ; tries++) {
       try { data[group][key] = await read(get, at, pin, township); return; }

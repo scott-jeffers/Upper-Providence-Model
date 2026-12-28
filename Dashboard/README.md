@@ -6,8 +6,8 @@ A static web page with no build step. Open `index.html` directly, or host the `D
 - **Rivers:** live stage and the NWS forecast crest at Pottstown (PTNP1), Graterford (GRAP1) and Norristown (NRSP1).
 - **Live weather:**
   - radar and a 50-minute radar loop;
-  - rain that has fallen (NOAA MRMS);
-  - NWS forecast rain (WPC QPF);
+  - rain that has fallen (average of the USGS rain gauges in `SITE.rainGauges`);
+  - NWS forecast rain counted from now (local forecast grid, then the WPC national map past its end);
   - NWS alerts.
 - **Flood map:** HEC-RAS maximum depth from two dropdowns.
   - **River flood:** the river ladder (bankfull through 500-year, Ida 2021, Agnes 1972) and the combined run.

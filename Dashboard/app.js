@@ -866,26 +866,60 @@ function renderLegend() {
 
 // ------------------------------------------------------------------ live data
 const live = {qpf: {}, alerts: []};
+// ---- rain that fell: USGS rain gauges, summed back from now, averaged over the gauges in SITE.rainGauges
+let pastRainAt = 0;
 async function loadPastRain() {
-  const end = new Date(), start = new Date(end - 7 * 864e5), d = x => x.toISOString().slice(0, 10);
+  const now = Date.now(), H = 36e5, ids = SITE.rainGauges || []; if (now - pastRainAt < 14 * 6e4) return;   // gauges report every 15 min
+  const show = (id, v) => $(id).querySelector('.v').textContent = v == null ? 'n/a' : fmtIn(v), rows = [['past1', 24], ['past3', 72], ['past7', 168]];
   try {
-    const j = await getJSON(`https://mesonet.agron.iastate.edu/iemre/multiday/${d(start)}/${d(end)}/${CENTER[0].toFixed(3)}/${CENTER[1].toFixed(3)}/json`);
-    const v = j.data.map(r => r.mrms_precip_in).filter(x => x != null), sum = n => v.slice(-n).reduce((a, b) => a + b, 0);
-    [['past1', 1], ['past3', 3], ['past7', 7]].forEach(([id, n]) => $(id).querySelector('.v').textContent = fmtIn(sum(n)));
-  } catch (e) { ['past1', 'past3', 'past7'].forEach(id => $(id).querySelector('.v').textContent = 'n/a'); }
+    const q = new URLSearchParams({f: 'json', monitoring_location_id: ids.map(g => 'USGS-' + g.id).join(','), parameter_code: '00045', time: `${new Date(now - 168 * H).toISOString()}/${new Date(now).toISOString()}`, limit: '20000', skipGeometry: 'true', properties: 'time,value,monitoring_location_id'});
+    const at = {}; ((await getJSON(`${USGS}continuous/items?${q}`)).features || []).forEach(({properties: p}) => { const x = parseFloat(p.value); if (x >= 0) (at[p.monitoring_location_id] = at[p.monitoring_location_id] || new Map()).set(Date.parse(p.time), x); });
+    const used = new Set();
+    rows.forEach(([el, h]) => {
+      const sums = ids.map(g => {
+        const v = [...(at['USGS-' + g.id] || [])].filter(([t]) => t > now - h * H);
+        // skip a gauge that has stopped reporting or has gaps, because its total would read low
+        if (!v.length || Math.max(...v.map(r => r[0])) < now - 3 * H || new Set(v.map(r => Math.floor(r[0] / H))).size < .9 * h) return null;
+        used.add(g); return v.reduce((a, r) => a + r[1], 0);
+      }).filter(x => x != null);
+      show(el, sums.length ? sums.reduce((a, b) => a + b, 0) / sums.length : null);
+    });
+    $('pastNote').textContent = used.size ? `Fallen: ${used.size > 1 ? 'average of the USGS rain gauges' : 'USGS rain gauge'} at ${ids.filter(g => used.has(g)).map(g => g.name).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'The USGS rain gauges are unavailable right now.';
+    if (used.size) pastRainAt = now;
+  } catch (e) { rows.forEach(([el]) => show(el, null)); $('pastNote').textContent = 'The USGS rain gauges are unavailable right now.'; }
 }
-async function qpfAt(layerId) {
-  const q = new URLSearchParams({geometry: `${CENTER[1]},${CENTER[0]}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: 'qpf,issue_time', returnGeometry: 'false', f: 'json'});
-  const f = ((await getJSON(`${QPF}/${layerId}/query?${q}`)).features || []).map(x => x.attributes);
-  return f.length ? f.reduce((a, b) => b.qpf > a.qpf ? b : a) : {qpf: 0};
+// ---- forecast rain, counted from now. The NWS local forecast grid gives amounts for about 3 days. The WPC national map
+// fills in past its end (6-hour blocks) and gives the 7-day total. WPC amounts are map steps (0.10, 0.25, 0.50...), so those are approximate.
+async function nwsRain() {
+  const pt = await getJSON(`https://api.weather.gov/points/${CENTER[0].toFixed(4)},${CENTER[1].toFixed(4)}`), p = (await getJSON(pt.properties.forecastGridData)).properties;
+  const segs = p.quantitativePrecipitation.values.map(x => {
+    const [a, d] = x.validTime.split('/'), m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?$/.exec(d), t = Date.parse(a);
+    return {a: t, b: t + ((+m[1] || 0) * 24 + (+m[2] || 0)) * 36e5, v: (x.value || 0) / 25.4};   // mm to inches
+  });
+  if (!segs.length) throw new Error('no rain forecast'); return {segs, issued: Date.parse(p.updateTime), end: Math.max(...segs.map(s => s.b))};
+}
+async function wpcRain() {
+  const [y, x] = CENTER, q = new URLSearchParams({geometry: `${x},${y}`, geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:11,13,14,15,16,17,18,19,20,21,22,23,24,25', tolerance: '0', mapExtent: [x - .1, y - .1, x + .1, y + .1].join(), imageDisplay: '400,400,96', returnGeometry: 'false', f: 'json'});
+  const j = await getJSON(`${QPF}/identify?${q}`); if (!Array.isArray(j.results)) throw new Error('no answer');
+  const utc = s => Date.parse(s.replace(' ', 'T') + 'Z'), all = j.results.map(({layerId, attributes: r}) => ({layerId, a: utc(r['Start Time']), b: utc(r['End Time']), v: +r.QPF}));
+  const week = all.find(r => r.layerId === 11) || null, segs = all.filter(r => r.layerId !== 11);
+  // no 7-day area here means no rain in the next 7 days. The 6-hour blocks run to 72 hours after the 7-day map starts.
+  return {segs, week, end: week ? week.a + 72 * 36e5 : segs.length ? Math.max(...segs.map(s => s.b)) : Infinity};
 }
 async function loadQpf() {
-  await Promise.all([['6h', 7, '6-hr', 'qpf6'], ['24h', 1, '24-hr', 'qpf24'], ['72h', 9, '3-day', 'qpf72'], ['168h', 11, '7-day', 'qpf168']].map(async ([k, lid, dur, el]) => {
-    try { const r = await qpfAt(lid); live.qpf[k] = r.qpf; const rp = returnPeriod(r.qpf, dur); live.qpf[k + '_rp'] = rp ? rp.rp : 0;
-      $(el).querySelector('.v').textContent = fmtIn(r.qpf); $(el).querySelector('.rp').textContent = r.qpf >= .05 && rp ? rp.label : '';
-      if (k === '6h' && r.issue_time) { const t = new Date(String(r.issue_time).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(r.issue_time) ? '' : 'Z')); $('qpfIssued').textContent = `NWS rain forecast issued ${isNaN(t) ? r.issue_time + ' UTC' : t.toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}.`; }
-    } catch (e) { live.qpf[k] = null; $(el).querySelector('.v').textContent = 'n/a'; }
-  }));
+  const H = 36e5, now = Date.now(), when = t => new Date(t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+  const [nws, wpc] = await Promise.all([nwsRain, wpcRain].map(f => f().catch(() => new Promise(r => setTimeout(r, 2000)).then(f)).catch(() => null)));   // these services drop a request now and then
+  const from = nws ? nws.end : -Infinity, segs = [...(nws ? nws.segs : []), ...(wpc ? wpc.segs : []).map(s => ({a: Math.max(s.a, from), b: s.b, v: s.b > s.a ? s.v * (s.b - Math.max(s.a, from)) / (s.b - s.a) : 0})).filter(s => s.b > s.a)];
+  const end = Math.max(nws ? nws.end : 0, wpc ? wpc.end : 0);
+  const rain = (t0, t1) => segs.reduce((sum, s) => sum + s.v * Math.max(0, Math.min(s.b, t1) - Math.max(s.a, t0)) / (s.b - s.a), 0);
+  const total = {}; [6, 24, 72].forEach(h => total[h] = end >= now + (h - (h === 72 ? 24 : 0)) * H ? rain(now, now + h * H) : null);
+  // the 7-day map starts at a set hour, so add the rain due before it starts, or take off the part already past
+  const w = wpc && wpc.week; total[168] = !wpc ? null : Math.max(total[72] || 0, w ? w.v + (now < w.a ? rain(now, w.a) : -rain(w.a, now)) : 0);
+  [['6h', 6, '6-hr', 'qpf6'], ['24h', 24, '24-hr', 'qpf24'], ['72h', 72, '3-day', 'qpf72'], ['168h', 168, '7-day', 'qpf168']].forEach(([k, h, dur, el]) => {
+    const v = total[h], rp = returnPeriod(v, dur); live.qpf[k] = v; live.qpf[k + '_rp'] = rp ? rp.rp : 0;
+    $(el).querySelector('.v').textContent = v == null ? 'n/a' : (h === 168 && v >= .005 ? '~' : '') + fmtIn(v); $(el).querySelector('.rp').textContent = v >= .05 && rp ? rp.label : '';
+  });
+  $('qpfIssued').textContent = !nws && !wpc ? '' : `${nws ? `NWS local forecast updated ${when(nws.issued)}.` : 'NWS local forecast unavailable, so these are approximate, from the NWS national rain map.'}${total[72] != null && end < now + 71 * H ? ` The 3-day total runs only to ${when(end)}.` : ''}`;
 }
 async function loadAlerts() {
   try { const j = await getJSON(`https://api.weather.gov/alerts/active?point=${CENTER[0].toFixed(4)},${CENTER[1].toFixed(4)}`, {headers: {Accept: 'application/geo+json'}});
