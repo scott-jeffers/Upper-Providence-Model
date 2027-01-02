@@ -30,12 +30,13 @@ These may use, copy, change and share the content and the code for stormwater, f
 
 - Upper Providence Township
 - Montgomery County, for work in the township
-- anyone working for them on that work, such as consultants and contractors, even when they are paid
 
 Two conditions apply:
 
 1. Keep the credit.
-2. Do not charge anyone for the material itself. A consultant may charge for their own time and their own work, but may not sell this material, or bill for it as if they had made it.
+2. Do not charge anyone for the material itself.
+
+This does not cover firms they hire. A firm that wants to use this in paid work needs written permission first.
 
 They may also keep and release copies as public records law requires. This permission is separate from the two licenses and covers no other place or project.
 
@@ -62,12 +63,12 @@ A license covers the work itself: the files, words, drawings and code. It does n
 
 ## Terms for using the website
 
-The website asks each visitor to agree to these once. Terms of December 29, 2026. By agreeing, a visitor accepts that:
+The website asks each visitor to agree to these once. Terms of January 2, 2027. By agreeing, a visitor accepts that:
 
 - This is not engineering work or engineering advice, and this is not a government website.
 - You will not use anything here for design, permitting, construction or decisions in an emergency.
 - These maps are planning drafts, not a finding about any one property. Do not use them to appraise a home, set or deny insurance or a loan, or set a price or rent. Homeowners and renters may use them to understand and reduce their own flood risk, and to ask for help. Nothing here changes what the law requires you to disclose.
-- You will follow the licenses: free to use with credit, and not for commercial use without written permission from Anthropocene Engineering, LLC. The communities covered here, their counties and those working for them have the extra permission on this page.
+- You will follow the licenses: free to use with credit, and not for commercial use without written permission from Anthropocene Engineering, LLC. The communities covered here and their counties have the extra permission on this page. Firms they hire do not.
 - Everything here is provided as it is, without warranties of any kind. It may be incomplete, out of date or wrong.
 - As far as the law allows, you will not hold Anthropocene Engineering, LLC or Scott Jeffers liable, or bring a claim against them, over anything on this site or your use of it.
 
